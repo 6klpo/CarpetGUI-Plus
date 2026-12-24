@@ -485,6 +485,16 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
    }
 
    public void onServerLoadedWorlds(MinecraftServer server) {
+      // CarpetGUI Plus defaults Carpet's own language rule to Simplified Chinese.
+      try {
+         String lang = CarpetSettings.language;
+         if (lang == null || lang.isEmpty() || lang.equalsIgnoreCase("en_us") || lang.equalsIgnoreCase("none")) {
+            CarpetSettings.language = "zh_cn";
+            LOGGER.info("[CarpetGUI Plus] Carpet language defaulted to zh_cn");
+         }
+      } catch (Exception e) {
+         LOGGER.warn("[CarpetGUI Plus] Failed to default Carpet language to zh_cn", e);
+      }
       prefabManager = new PrefabManager(server);
       prefabManager.init();
       getFakePlayerManager(server);

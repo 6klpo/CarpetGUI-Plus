@@ -126,11 +126,9 @@ public class CarpetGUIClientPacketHandler {
    }
 
    public static String getSelectedLanguage(Minecraft client) {
-      //? if <1.19 {
-      /*return client.getLanguageManager().getSelected().getCode();
-      *///?} else {
-      return client.getLanguageManager().getSelected();
-      //?}
+      // CarpetGUI Plus defaults rule names/descriptions to Simplified Chinese,
+      // regardless of the game language.
+      return "zh_cn";
    }
 
    public static void send(RequestRulesPayload payload) {
