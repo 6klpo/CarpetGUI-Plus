@@ -84,7 +84,13 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    private FlowLayout categoriesListLayout;
    private LabelComponent currentCategoryLabel;
    private TextBoxComponent searchBox;
-   private FlowLayout searchHistoryRow;
+   private FlowLayout searchRow;
+   private FlowLayout searchDropdown;
+   private FlowLayout searchScrim;
+   private final List<FlowLayout> dropdownRows = new ArrayList<>();
+   private final List<Runnable> dropdownActions = new ArrayList<>();
+   private int dropdownSel = -1;
+   private boolean suppressDropdown = false;
    private String lastRecordedQuery = "";
    /** Active category tab: 0=functions, 1=gameplay, 2=managers. */
    private int activeCategoryTab = 0;
@@ -105,7 +111,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    private boolean narrowMode = false;
    private int sidePanelWidth = 170;
    private int mainPanelWidth = 400;
-   private int searchHistoryHeight = 20;
+   private int searchHistoryHeight = 0;
    private int lastAppliedWindowW = -1;
    private String lastFilterQuery = "";
    private int lastFilterCount = 0;
@@ -226,31 +232,26 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       leftPanel.padding(Insets.of(8));
       leftPanel.gap(4);
       leftPanel.surface(UITheme.panel());
-      FlowLayout searchRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(26));
-      searchRow.verticalAlignment(VerticalAlignment.CENTER);
-      searchRow.padding(Insets.of(3, 3, 8, 8));
-      searchRow.surface(Surface.acrylic(UITheme.BG_INSET, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 13, false));
+      this.searchRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(26));
+      this.searchRow.verticalAlignment(VerticalAlignment.CENTER);
+      this.searchRow.padding(Insets.of(3, 3, 8, 8));
+      this.searchRow.surface(Surface.acrylic(UITheme.BG_INSET, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 13, false));
       TextureComponent searchIcon = UIComponents.texture(Identifier.fromNamespaceAndPath("carpetguiplus", "ui/search.png"), 0, 0, 10, 11, 10, 11);
       searchIcon.sizing(Sizing.fixed(10), Sizing.fixed(11));
       searchIcon.carpetGUI$margins(Insets.of(0, 0, 2, 0));
-      searchRow.child(searchIcon);
+      this.searchRow.child(searchIcon);
       // Fixed width reserving room for the icon + paddings, so the box always
       // fits its row at any window width (recomputed in applyPanelWidths).
       this.searchBox = UIComponents.textBox(Sizing.fixed(Math.max(80, this.mainPanelWidth - 52)));
       this.searchBox.setMaxLength(100);
       this.searchBox.onChanged().subscribe(this::onSearch);
-      this.searchBox.carpetGUI$focusGained().subscribe((FocusGained)(source) -> this.onSearch(this.searchBox.getValue()));
+      this.searchBox.carpetGUI$focusGained().subscribe((FocusGained)(source) -> { this.updateSearchDropdown(); });
       // History is recorded when the search is "committed" (focus lost,
       // Enter, screen closed, history chip clicked), not on every debounced
       // remount while typing, so half-typed prefixes never enter history.
       this.searchBox.carpetGUI$focusLost().subscribe((FocusLost)() -> this.commitSearchHistory());
-      searchRow.child(this.searchBox);
-      leftPanel.child(searchRow);
-      this.searchHistoryRow = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-      this.searchHistoryRow.verticalAlignment(VerticalAlignment.CENTER);
-      this.searchHistoryRow.padding(Insets.of(2, 2, 4, 4));
-      leftPanel.child(this.searchHistoryRow);
-      this.rebuildSearchHistory();
+      this.searchRow.child(this.searchBox);
+      leftPanel.child(this.searchRow);
       this.rulesListLayout = UIContainers.verticalFlow(Sizing.fill(99), Sizing.content());
       this.rulesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fixed(this.rulesScrollHeight()), this.rulesListLayout);
       this.rulesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.SCROLLBAR_THUMB)));
@@ -330,9 +331,13 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
          ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
          return true;
       }
+      if (this.handleDropdownKey(keyCode)) {
+         return true;
+      }
       // Enter / keypad Enter in the search box commits the query to history.
       if ((keyCode == 257 || keyCode == 335) && this.isSearchFocused()) {
          this.commitSearchHistory();
+         this.closeSearchDropdown();
          return true;
       }
       return super.keyPressed(keyCode, scanCode, modifiers);
@@ -344,10 +349,14 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
          ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
          return true;
       }
+      if (this.handleDropdownKey(input.key())) {
+         return true;
+      }
       // Enter / keypad Enter in the search box commits the query to history.
       if ((input.key() == InputConstants.KEY_RETURN || input.key() == InputConstants.KEY_NUMPADENTER)
               && this.isSearchFocused()) {
          this.commitSearchHistory();
+         this.closeSearchDropdown();
          return true;
       }
       return super.keyPressed(input);
@@ -434,6 +443,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    public void onSearch(String input) {
+      this.updateSearchDropdown();
       if (Objects.equals(input, this.lastQuery)) {
          // Typed and erased back to the applied query: cancel the pending refresh.
          this.searchDebounceTicks = 0;
@@ -466,7 +476,6 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       }
       this.lastRecordedQuery = query;
       CarpetGUIConfigManager.recordSearchHistory(query);
-      this.rebuildSearchHistory();
    }
 
    private boolean isSearchFocused() {
@@ -475,105 +484,154 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
               && this.uiAdapter.rootComponent.carpetGUI$focusHandler().focused() == this.searchBox;
    }
 
-   /**
-    * Rebuilds the search-history chips under the search box (click a chip to
-    * refill). Chips are packed into lines by measured width so the row wraps
-    * instead of overflowing on narrow windows.
-    */
-   private void rebuildSearchHistory() {
-      if (this.searchHistoryRow == null) {
+   /** Dropdown under the search box: history when empty, matching rules while typing. */
+   private void updateSearchDropdown() {
+      if (this.suppressDropdown || this.searchBox == null || this.uiAdapter == null || !this.isSearchFocused()) {
          return;
       }
-      this.searchHistoryRow.clearChildren();
-      // The row container is vertical in effect: rebuild as stacked lines.
-      List<UIComponent> items = new ArrayList<>();
-      List<Integer> widths = new ArrayList<>();
-      LabelComponent title = UIComponents.label(Component.translatable("gui.search.history"));
-      title.color(Color.ofArgb(UITheme.TEXT_SECONDARY));
-      items.add(title);
-      widths.add(Minecraft.getInstance().font.width(Component.translatable("gui.search.history")) + 4);
-      List<String> history = CarpetGUIConfigManager.readSearchHistory();
-      if (history.isEmpty()) {
-         LabelComponent empty = UIComponents.label(Component.translatable("gui.search.history.empty"));
-         empty.color(Color.ofArgb(UITheme.TEXT_MUTED));
-         items.add(empty);
-         widths.add(Minecraft.getInstance().font.width(Component.translatable("gui.search.history.empty")) + 4);
-      } else {
-         int shown = 0;
+      String query = this.searchBox.getValue() == null ? "" : this.searchBox.getValue().trim();
+      List<String> labels = new ArrayList<>();
+      List<Runnable> actions = new ArrayList<>();
+      if (query.isEmpty()) {
+         List<String> history = CarpetGUIConfigManager.readSearchHistory();
          for (String term : history) {
-            if (++shown > 5) {
-               break;
-            }
-            items.add(this.buildSearchHistoryChip(term));
-            String display = term.length() > 14 ? term.substring(0, 14) + "…" : term;
-            widths.add(Minecraft.getInstance().font.width(display) + 14);
+            if (labels.size() >= 8) break;
+            labels.add(term);
+            actions.add(() -> this.pickSearch(term));
          }
-         FlowLayout clear = UIContainers.horizontalFlow(Sizing.content(), Sizing.content());
-         clear.padding(Insets.of(2, 2, 5, 5));
-         clear.verticalAlignment(VerticalAlignment.CENTER);
-         clear.carpetGUI$cursorStyle(CursorStyle.HAND);
-         LabelComponent clearLabel = UIComponents.label(Component.translatable("gui.search.history.clear"));
-         clearLabel.color(Color.ofArgb(UITheme.DANGER));
-         clear.child(clearLabel);
-         clear.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
-            CarpetGUIConfigManager.clearSearchHistory();
-            // Remember the text still in the box as "already recorded" so the
-            // next commit point (focus lost / screen close) does not instantly
-            // re-add the very history the user just cleared.
-            this.lastRecordedQuery = this.searchBox == null ? "" : this.searchBox.getValue();
-            this.rebuildSearchHistory();
+         if (!history.isEmpty()) {
+            labels.add(Component.translatable("gui.search.history.clear").getString());
+            actions.add(() -> {
+               CarpetGUIConfigManager.clearSearchHistory();
+               this.lastRecordedQuery = this.searchBox.getValue();
+               this.updateSearchDropdown();
+            });
+         }
+      } else {
+         String lower = query.toLowerCase(Locale.ROOT);
+         List<RuleData> matches = CarpetGUIClient.cachedCompleteRules.values().stream()
+               .filter(r -> this.searchIndexFor(r).contains(lower))
+               .sorted(Comparator.comparingInt((RuleData r) -> {
+                  String n = r.name == null ? "" : r.name.toLowerCase(Locale.ROOT);
+                  String l = r.localName == null ? "" : r.localName.toLowerCase(Locale.ROOT);
+                  if (n.startsWith(lower) || l.startsWith(lower)) return 0;
+                  if (n.contains(lower) || l.contains(lower)) return 1;
+                  return 2;
+               }).thenComparing(r -> r.name == null ? "" : r.name.toLowerCase(Locale.ROOT)))
+               .limit(8).toList();
+         for (RuleData r : matches) {
+            String local = r.localName == null || r.localName.isEmpty() || r.localName.equals(r.name)
+                  ? r.name : r.localName + " (" + r.name + ")";
+            labels.add(local);
+            String pick = r.name;
+            actions.add(() -> this.pickSearch(pick));
+         }
+      }
+      if (labels.isEmpty()) {
+         this.closeSearchDropdown();
+         return;
+      }
+      this.showSearchDropdown(labels, actions);
+   }
+
+   private void pickSearch(String term) {
+      this.suppressDropdown = true;
+      this.closeSearchDropdown();
+      this.lastRecordedQuery = "";
+      this.searchBox.setValue(term);
+      this.commitSearchHistory();
+      this.onSearch(term);
+      this.searchDebounceTicks = 0;
+      this.remountRules(false);
+      this.suppressDropdown = false;
+      Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+   }
+
+   private void showSearchDropdown(List<String> labels, List<Runnable> actions) {
+      FlowLayout root = this.rootComponent();
+      if (root == null || this.searchRow == null) return;
+      this.closeSearchDropdown();
+      this.dropdownActions.clear();
+      this.dropdownActions.addAll(actions);
+      this.dropdownRows.clear();
+      this.dropdownSel = -1;
+      FlowLayout dropdown = UIContainers.verticalFlow(Sizing.fixed(Math.max(160, this.searchRow.carpetGUI$fullSize().width())), Sizing.content());
+      dropdown.padding(Insets.of(4));
+      dropdown.gap(2);
+      dropdown.surface(Surface.acrylic(UITheme.BG_FLYOUT, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 8, true));
+      int budget = Math.max(80, this.searchRow.carpetGUI$fullSize().width() - 24);
+      for (int i = 0; i < labels.size(); i++) {
+         int idx = i;
+         FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+         row.verticalAlignment(VerticalAlignment.CENTER);
+         row.padding(Insets.of(0, 0, 8, 8));
+         row.carpetGUI$cursorStyle(CursorStyle.HAND);
+         LabelComponent label = UIComponents.label(Component.literal(this.truncated(labels.get(i), budget)));
+         label.maxWidth(budget);
+         label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
+         row.child(label);
+         row.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> this.highlightDropdown(idx));
+         row.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
+            this.dropdownActions.get(idx).run();
             return true;
          });
-         items.add(clear);
-         widths.add(Minecraft.getInstance().font.width(Component.translatable("gui.search.history.clear")) + 14);
+         this.dropdownRows.add(row);
+         dropdown.child(row);
       }
-      int budget = Math.max(120, this.mainPanelWidth - 18);
-      int lines = 1;
-      int lineW = 0;
-      FlowLayout line = this.newHistoryLine();
-      for (int i = 0; i < items.size(); i++) {
-         int w = widths.get(i);
-         if (lineW > 0 && lineW + w > budget) {
-            this.searchHistoryRow.child(line);
-            line = this.newHistoryLine();
-            lines++;
-            lineW = 0;
-         }
-         items.get(i).carpetGUI$margins(Insets.of(0, 0, 0, 4));
-         line.child(items.get(i));
-         lineW += w;
-      }
-      this.searchHistoryRow.child(line);
-      this.searchHistoryHeight = lines * 16 + 4;
-   }
-
-   private FlowLayout newHistoryLine() {
-      FlowLayout line = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
-      line.verticalAlignment(VerticalAlignment.CENTER);
-      return line;
-   }
-
-   private FlowLayout buildSearchHistoryChip(String term) {
-      FlowLayout chip = UIContainers.horizontalFlow(Sizing.content(), Sizing.content());
-      chip.padding(Insets.of(2, 2, 5, 5));
-      chip.verticalAlignment(VerticalAlignment.CENTER);
-      chip.carpetGUI$cursorStyle(CursorStyle.HAND);
-      chip.surface(UITheme.row().and(Surface.outline(UITheme.BORDER_SUBTLE)));
-      String display = term.length() > 14 ? term.substring(0, 14) + "…" : term;
-      LabelComponent label = UIComponents.label(Component.literal(display));
-      label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
-      chip.child(label);
-      chip.carpetGUI$tooltip(Component.literal(term));
-      chip.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
-         this.searchBox.setValue(term);
-         // Re-using a history term counts as a fresh search: move it to the
-         // front of the history.
-         this.commitSearchHistory();
-         this.onSearch(term);
-         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+      FlowLayout scrim = UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(100));
+      scrim.surface(Surface.BLANK);
+      scrim.carpetGUI$positioning(Positioning.absolute(0, 0));
+      scrim.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
+         this.closeSearchDropdown();
          return true;
       });
-      return chip;
+      dropdown.carpetGUI$positioning(Positioning.absolute(
+            this.searchRow.carpetGUI$x(),
+            this.searchRow.carpetGUI$y() + this.searchRow.carpetGUI$fullSize().height() + 2));
+      root.child(scrim);
+      root.child(dropdown);
+      this.searchScrim = scrim;
+      this.searchDropdown = dropdown;
+   }
+
+   private void highlightDropdown(int idx) {
+      this.dropdownSel = idx;
+      for (int i = 0; i < this.dropdownRows.size(); i++) {
+         this.dropdownRows.get(i).surface(i == idx
+               ? Surface.acrylic(UITheme.BG_SELECTED, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 6, false)
+               : Surface.BLANK);
+      }
+   }
+
+   private void closeSearchDropdown() {
+      if (this.searchDropdown != null && this.searchDropdown.carpetGUI$parent() != null) {
+         this.searchDropdown.carpetGUI$parent().removeChild(this.searchDropdown);
+      }
+      if (this.searchScrim != null && this.searchScrim.carpetGUI$parent() != null) {
+         this.searchScrim.carpetGUI$parent().removeChild(this.searchScrim);
+      }
+      this.searchDropdown = null;
+      this.searchScrim = null;
+      this.dropdownSel = -1;
+   }
+
+   private boolean handleDropdownKey(int keyCode) {
+      if (this.searchDropdown == null || !this.isSearchFocused()) return false;
+      if (keyCode == 256) { this.closeSearchDropdown(); return true; }
+      if (keyCode == 264 && !this.dropdownRows.isEmpty()) {
+         this.highlightDropdown(Math.min(this.dropdownRows.size() - 1, this.dropdownSel + 1));
+         return true;
+      }
+      if (keyCode == 265 && !this.dropdownRows.isEmpty()) {
+         this.highlightDropdown(Math.max(0, this.dropdownSel - 1));
+         return true;
+      }
+      if ((keyCode == 257 || keyCode == 335) && this.dropdownSel >= 0
+            && this.dropdownSel < this.dropdownActions.size()) {
+         this.dropdownActions.get(this.dropdownSel).run();
+         return true;
+      }
+      return false;
    }
 
    /** Root component for overlays that must escape scroll-container clipping (e.g. dropdown lists). */
@@ -616,7 +674,6 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       if (this.searchBox != null) {
          this.searchBox.carpetGUI$horizontalSizing(Sizing.fixed(Math.max(80, this.mainPanelWidth - 52)));
       }
-      this.rebuildSearchHistory();
       if (this.rulesScroll != null) {
          this.rulesScroll.sizing(Sizing.fill(100), Sizing.fixed(this.rulesScrollHeight()));
       }
@@ -1058,11 +1115,13 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       // search box never lost focus first. (onClose is not used for this:
       // it can show the save dialog and keep the screen open.)
       this.commitSearchHistory();
+      this.closeSearchDropdown();
       RuleWidget.closeActiveDropdown();
       super.removed();
    }
 
    public void onClose() {
+      this.closeSearchDropdown();
       RuleWidget.closeActiveDropdown();
       if (!this.instantAffect) {
          ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
