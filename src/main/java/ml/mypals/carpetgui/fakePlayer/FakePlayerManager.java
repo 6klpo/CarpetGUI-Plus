@@ -348,7 +348,7 @@ public class FakePlayerManager {
             if (!fromBot && amount == source.getCount()) {
                 // Giving an equippable item to the bot equips it when the
                 // matching equipment slot is free (armor / shield offhand).
-                EquipmentSlot equipment = LivingEntity.getEquipmentSlotForItem(source);
+                EquipmentSlot equipment = bot.getEquipmentSlotForItem(source);
                 if (equipment != EquipmentSlot.MAINHAND
                         && bot.getItemBySlot(equipment).isEmpty()) {
                     bot.setItemSlot(equipment, source.copy());
