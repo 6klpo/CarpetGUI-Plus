@@ -237,10 +237,11 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
 
       this.rebuildRightPanel();
       if (mc.player != null && (imported > 0 || skipped > 0)) {
+         final int importColor = (imported > 0 ? UITheme.SUCCESS : UITheme.WARN_AMBER) & 0xFFFFFF;
          //? if <26.1 {
-         /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.import_result", imported, skipped).withStyle(style -> style.withColor(TextColor.fromRgb((imported > 0 ? UITheme.SUCCESS : UITheme.WARN_AMBER) & 0xFFFFFF))), true);
+         /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.import_result", imported, skipped).withStyle(style -> style.withColor(TextColor.fromRgb(importColor))), true);
          *///?} else {
-         mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.import_result", imported, skipped).withStyle(style -> style.withColor(TextColor.fromRgb((imported > 0 ? UITheme.SUCCESS : UITheme.WARN_AMBER) & 0xFFFFFF))));
+         mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.import_result", imported, skipped).withStyle(style -> style.withColor(TextColor.fromRgb(importColor))));
          //?}
       }
    }

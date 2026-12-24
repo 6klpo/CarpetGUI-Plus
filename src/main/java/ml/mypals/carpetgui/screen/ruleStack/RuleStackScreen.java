@@ -571,7 +571,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
                ++pos;
             }
 
-            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.base").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))), (Long)null, 0, false, pos > 0, false, RuleStackScreen.NodeStyle.BASE, (Runnable)null));
+            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.base").withStyle(s -> s.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))), (Long)null, 0, false, pos > 0, false, RuleStackScreen.NodeStyle.BASE, (Runnable)null));
             this.buildBottomButtons();
          }
       }
@@ -667,7 +667,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          String var10000 = changeCount > 0 ? changeCount + " ch" : "";
          String meta = var10000 + (timestamp != null ? (changeCount > 0 ? "  " : "") + ts(timestamp) : "");
          LabelComponent metaLabel = UIComponents.label(Component.literal(this.truncated(meta, nodeBudget - 4))
-               .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))));
+               .withStyle(s -> s.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))));
          metaLabel.maxWidth(Math.max(48, nodeBudget - 4));
          content.child(metaLabel);
       }
@@ -875,7 +875,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       FlowLayout metaRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
       metaRow.padding(Insets.top(2));
       LabelComponent metaLabel = UIComponents.label(Component.literal(this.truncated(meta.toString(), this.cardWidth() - 4))
-            .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))));
+            .withStyle(s -> s.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))));
       metaLabel.maxWidth(Math.max(60, this.cardWidth() - 4));
       metaLabel.carpetGUI$tooltip(Component.literal(meta.toString()));
       metaRow.child(metaLabel);
