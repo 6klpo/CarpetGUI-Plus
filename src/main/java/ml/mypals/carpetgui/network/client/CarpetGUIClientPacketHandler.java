@@ -15,7 +15,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 import ml.mypals.carpetgui.CarpetGUIClient;
-import ml.mypals.carpetgui.localChache.RulesCacheManager;
+import ml.mypals.carpetgui.localCache.RulesCacheManager;
 import ml.mypals.carpetgui.network.RuleData;
 import ml.mypals.carpetgui.network.server.HelloPacketPayload;
 import ml.mypals.carpetgui.network.server.RuleStackSyncPayload;

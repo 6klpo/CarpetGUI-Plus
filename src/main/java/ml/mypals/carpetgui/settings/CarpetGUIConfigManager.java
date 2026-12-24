@@ -114,7 +114,7 @@ public class CarpetGUIConfigManager {
             }
          }
       } catch (IOException e) {
-         e.printStackTrace();
+         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
       }
 
       loadUiConfig();
@@ -126,7 +126,7 @@ public class CarpetGUIConfigManager {
          try (Reader reader = Files.newBufferedReader(UI_CONFIG_FILE)) {
             props.load(reader);
          } catch (IOException e) {
-            e.printStackTrace();
+            CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
          }
       }
 
@@ -154,7 +154,7 @@ public class CarpetGUIConfigManager {
             props.store(writer, "CarpetGUI UI Configuration (sizes are percentages)");
          }
       } catch (IOException e) {
-         e.printStackTrace();
+         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
       }
 
    }
@@ -219,7 +219,7 @@ public class CarpetGUIConfigManager {
             return (List)Files.readAllLines(FAVORITE_RULES_FILE).stream().filter((line) -> !line.trim().isEmpty() && !line.trim().startsWith("#")).collect(Collectors.toList());
          }
       } catch (IOException e) {
-         e.printStackTrace();
+         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
       }
 
       return new ArrayList();
@@ -239,7 +239,7 @@ public class CarpetGUIConfigManager {
 
          Files.write(FAVORITE_RULES_FILE, content);
       } catch (IOException e) {
-         e.printStackTrace();
+         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
       }
 
    }
@@ -250,7 +250,7 @@ public class CarpetGUIConfigManager {
             return (List)Files.readAllLines(RECENT_RULES_FILE).stream().filter((line) -> !line.trim().isEmpty() && !line.trim().startsWith("#")).collect(Collectors.toList());
          }
       } catch (IOException e) {
-         e.printStackTrace();
+         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
       }
 
       return new ArrayList();
@@ -270,7 +270,7 @@ public class CarpetGUIConfigManager {
 
          Files.write(RECENT_RULES_FILE, content);
       } catch (IOException e) {
-         e.printStackTrace();
+         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
       }
    }
 
@@ -296,7 +296,7 @@ public class CarpetGUIConfigManager {
                     .collect(Collectors.toList());
          }
       } catch (IOException e) {
-         e.printStackTrace();
+         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
       }
 
       return new ArrayList();
@@ -316,7 +316,7 @@ public class CarpetGUIConfigManager {
 
          Files.write(SEARCH_HISTORY_FILE, content);
       } catch (IOException e) {
-         e.printStackTrace();
+         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
       }
    }
 

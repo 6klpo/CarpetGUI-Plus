@@ -114,5 +114,10 @@
   "gui.translation.auto.fail": "Auto-translation failed (all engines tried)",
   "gui.search.history": "History:",
   "gui.search.history.empty": "none yet",
-  "gui.search.history.clear": "Clear"
+  "gui.search.history.clear": "Clear",
+  "gui.category.tab.functions": "Functions",
+  "gui.category.tab.gameplay": "Gameplay",
+  "gui.category.tab.managers": "Mods",
+  "gui.translation.auto.start": "Auto-translating %s rule(s), please wait…",
+  "gui.translation.auto.done": "Auto-translation done, updated %s rule(s)"
 }

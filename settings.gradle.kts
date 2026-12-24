@@ -17,7 +17,7 @@ plugins {
 
 stonecutter {
     create(rootProject) {
-        // 首批构建常用的「钉子户」版本：1.20.1 / 1.21.1；其余版本配置保留在 versions/ 与 settings.full.gradle.kts.bak
+        // 首批构建常用的「钉子户」版本：1.20.1 / 1.21.1；其余版本配置保留在 versions/
         versions("1.20.1", "1.21.1", "1.21.10").buildscript("build.gradle.kts")
         vcsVersion = "1.21.1"
     }

@@ -3,11 +3,14 @@
   "id": "carpetguiplus",
   "version": "${version}",
   "name": "${name}",
-  "description": "Cool gui for carpet mod",
+  "description": "Fabric Carpet 规则管理 GUI 增强版 | Enhanced GUI for Fabric Carpet rules",
   "authors": [
     "Like"
   ],
-  "contact": {},
+  "contact": {
+    "sources": "https://github.com/6klpo/CarpetGUI-Plus",
+    "issues": "https://github.com/6klpo/CarpetGUI-Plus/issues"
+  },
   "license": "MIT",
   "icon": "assets/carpetguiplus/icon.png",
   "environment": "*",

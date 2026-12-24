@@ -8,7 +8,7 @@
     "GamerulesMixin",
     "accessors.CommandSourceStackMixin",
     "accessors.GameRulesAccessor",
-    "accessors.SettngsManagerAccessor",
+    "accessors.SettingsManagerAccessor",
     "accessors.TypeAccessor",
     "compat.ChunkMapRecursionFixMixin"
   ],

@@ -11,7 +11,7 @@ import carpet.api.settings.CarpetRule;
 import ml.mypals.carpetgui.CarpetGUI;
 import ml.mypals.carpetgui.accessors.CommandSourceStackAccessor;
 import ml.mypals.carpetgui.mixin.accessors.GameRulesAccessor;
-import ml.mypals.carpetgui.mixin.accessors.SettngsManagerAccessor;
+import ml.mypals.carpetgui.mixin.accessors.SettingsManagerAccessor;
 import ml.mypals.carpetgui.settings.GamerulesDefaultValueSorter;
 import net.minecraft.commands.CommandSourceStack;
 //? if <1.21.11 {
@@ -200,11 +200,11 @@ public final class SettingsWatcher {
                 if (rule == null) return;
                 try {
                     if (snapshot.isDefault()) {
-                        ((SettngsManagerAccessor) mgr).carpetGUI$setDefault(source, rule, snapshot.value());
+                        ((SettingsManagerAccessor) mgr).carpetGUI$setDefault(source, rule, snapshot.value());
                     } else {
-                        ((SettngsManagerAccessor) mgr).carpetGUI$removeDefault(source, rule);
+                        ((SettingsManagerAccessor) mgr).carpetGUI$removeDefault(source, rule);
                     }
-                    ((SettngsManagerAccessor) mgr).carpetGUI$setRule(source, rule, snapshot.value());
+                    ((SettingsManagerAccessor) mgr).carpetGUI$setRule(source, rule, snapshot.value());
                 } catch (Exception ignored) {
                 }
                 *///?} else {
@@ -213,11 +213,11 @@ public final class SettingsWatcher {
                 if (rule == null) return;
                 try {
                     if (snapshot.isDefault()) {
-                        ((SettngsManagerAccessor) mgr).carpetGUI$setDefault(source, rule, snapshot.value());
+                        ((SettingsManagerAccessor) mgr).carpetGUI$setDefault(source, rule, snapshot.value());
                     } else {
-                        ((SettngsManagerAccessor) mgr).carpetGUI$removeDefault(source, rule);
+                        ((SettingsManagerAccessor) mgr).carpetGUI$removeDefault(source, rule);
                     }
-                    ((SettngsManagerAccessor) mgr).carpetGUI$setRule(source, rule, snapshot.value());
+                    ((SettingsManagerAccessor) mgr).carpetGUI$setRule(source, rule, snapshot.value());
                 } catch (Exception ignored) {
                 }
                 //?}

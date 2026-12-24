@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import ml.mypals.carpetgui.CarpetGUIClient;
-import ml.mypals.carpetgui.localChache.RulesCacheManager;
+import ml.mypals.carpetgui.localCache.RulesCacheManager;
 import ml.mypals.carpetgui.network.RuleData;
 import ml.mypals.carpetgui.network.client.CarpetGUIClientPacketHandler;
 import ml.mypals.carpetgui.screen.ScreenTabBar;
