@@ -44,7 +44,11 @@ public class ItemSlotComponent extends BaseUIComponent {
         }
         try {
             Identifier itemKey = Identifier.tryParse(info.itemId());
-            Item item = itemKey == null ? null : BuiltInRegistries.ITEM.getValue(itemKey);
+            //? if >=1.21.2 {
+            /*Item item = itemKey == null ? null : BuiltInRegistries.ITEM.getValue(itemKey);
+            *///?} else {
+            Item item = itemKey == null ? null : BuiltInRegistries.ITEM.get(itemKey);
+            //?}
             if (item == null || item == Items.AIR) {
                 return ItemStack.EMPTY;
             }
