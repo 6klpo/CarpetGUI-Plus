@@ -49,7 +49,26 @@ public class TextBoxComponent extends EditBox {
    @Override
    public void setSuggestion(String suggestion) {
       this.suggestion = suggestion == null ? "" : suggestion;
-      super.setSuggestion(suggestion);
+      super.setSuggestion(this.clippedSuggestion());
+   }
+
+   // Vanilla EditBox draws the suggestion without clipping, so a long
+   // hint in a narrow box renders outside the box bounds (beta.5
+   // screenshot). Clip it to the current inner width with an ellipsis;
+   // the full text is kept in this.suggestion and re-clipped on inflate
+   // when the width changes.
+   private String clippedSuggestion() {
+      int inner = this.getWidth() - 12;
+      if (inner <= 0 || this.suggestion.isEmpty()
+            || Minecraft.getInstance().font.width(this.suggestion) <= inner) {
+         return this.suggestion;
+      }
+      String ellipsis = "…";
+      int budget = inner - Minecraft.getInstance().font.width(ellipsis);
+      if (budget <= 0) {
+         return "";
+      }
+      return Minecraft.getInstance().font.plainSubstrByWidth(this.suggestion, budget) + ellipsis;
    }
 
    /**
@@ -81,6 +100,7 @@ public class TextBoxComponent extends EditBox {
          // and would replace the content sizing with fixed(measured).
          ((AbstractWidgetAccessor)this).carpetGUI$setWidth(Math.max(0, measured));
          super.carpetGUI$inflate(space);
+         super.setSuggestion(this.clippedSuggestion());
          return;
       }
       int desired = horizontal.inflate(available, (sizing) -> this.measuredContentWidth());
@@ -95,9 +115,11 @@ public class TextBoxComponent extends EditBox {
          } finally {
             this.carpetGUI$horizontalSizing(horizontal);
          }
+         super.setSuggestion(this.clippedSuggestion());
          return;
       }
       super.carpetGUI$inflate(space);
+      super.setSuggestion(this.clippedSuggestion());
    }
 
    /** @deprecated */
