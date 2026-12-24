@@ -167,6 +167,20 @@ public class FakePlayerManager {
         return player != null && isFakePlayer(player) ? player : null;
     }
 
+    /** Record lookup ignoring case, so bot1/Bot1 can never split into two records/groups. */
+    private FakePlayerRecord findRecordIgnoreCase(String name) {
+        FakePlayerRecord exact = records.get(name);
+        if (exact != null) {
+            return exact;
+        }
+        for (FakePlayerRecord record : records.values()) {
+            if (record.name.equalsIgnoreCase(name)) {
+                return record;
+            }
+        }
+        return null;
+    }
+
     // -------------------------------------------------------------- tracking
 
     public void onJoin(ServerPlayer player) {
@@ -368,28 +382,60 @@ public class FakePlayerManager {
         if (names.isEmpty()) {
             return new BatchResult("gui.bots.notice.batch_invalid", "");
         }
-        return queueSpawns(requester, names, rejected);
+        return queueSpawns(requester, names, rejected, true);
     }
 
-    /** Summon every recorded offline bot (capped, staggered). */
-    public BatchResult spawnAll(ServerPlayer requester) {
+    /**
+     * Batch summon by count only (the GUI popup asks nothing else): names
+     * are auto-generated as bot + the next free numbers, skipping every
+     * existing record and every online player (real or fake), so the full
+     * requested count is queued whenever possible. New records are marked
+     * batch and land in the batch group.
+     */
+    public BatchResult batchSpawnAuto(ServerPlayer requester, int count) {
+        int wanted = Math.max(1, Math.min(MAX_BATCH, count));
+        Set<String> taken = new HashSet<>();
+        for (String recorded : records.keySet()) {
+            taken.add(recorded.toLowerCase(Locale.ROOT));
+        }
+        for (ServerPlayer online : server.getPlayerList().getPlayers()) {
+            taken.add(online.getName().getString().toLowerCase(Locale.ROOT));
+        }
+        List<String> names = new ArrayList<>(wanted);
+        for (int n = 1; names.size() < wanted; n++) {
+            String candidate = "bot" + n;
+            if (taken.add(candidate)) {
+                names.add(candidate);
+            }
+        }
+        return queueSpawns(requester, names, 0, true);
+    }
+
+    /**
+     * Summon every recorded offline bot of one group (capped, staggered):
+     * batch=false is the single/manual group, batch=true the batch group.
+     * The other group is never touched.
+     */
+    public BatchResult spawnAll(ServerPlayer requester, boolean batch) {
         scanOnlineBots();
         List<String> names = new ArrayList<>();
         for (FakePlayerRecord record : records.values()) {
-            names.add(record.name);
+            if (record.batch == batch) {
+                names.add(record.name);
+            }
         }
         if (names.isEmpty()) {
             return new BatchResult("gui.bots.notice.batch_none", "");
         }
-        return queueSpawns(requester, names, 0);
+        return queueSpawns(requester, names, 0, batch);
     }
 
-    /** Recall every online recorded bot (staggered ~1 tick apart). */
-    public BatchResult killAll() {
+    /** Recall every online recorded bot of one group (staggered ~1 tick apart). */
+    public BatchResult killAll(boolean batch) {
         Set<String> online = scanOnlineBots();
         List<String> names = new ArrayList<>();
         for (FakePlayerRecord record : records.values()) {
-            if (online.contains(record.name)) {
+            if (record.batch == batch && online.contains(record.name)) {
                 names.add(record.name);
             }
         }
@@ -403,11 +449,15 @@ public class FakePlayerManager {
     }
 
     /**
-     * Shared queueing for batchSpawn/spawnAll: classify each name, record
-     * brand-new ones at the requester's spot, stagger the actual spawns.
-     * The notice argument is "queued/skipped/rejected".
+     * Shared queueing for batchSpawn/batchSpawnAuto/spawnAll: classify each
+     * name, record brand-new ones at the requester's spot (marked with the
+     * given group), stagger the actual spawns. A name that already has a
+     * record keeps its original group and spelling — batch summoning a
+     * single bot (or vice versa) never moves it. The notice argument is
+     * "queued/skipped/rejected".
      */
-    private BatchResult queueSpawns(ServerPlayer requester, List<String> names, int rejected) {
+    private BatchResult queueSpawns(ServerPlayer requester, List<String> names, int rejected,
+                                    boolean batch) {
         int queued = 0;
         int skipped = 0;
         boolean recordsChanged = false;
@@ -416,7 +466,9 @@ public class FakePlayerManager {
                 rejected++;
                 continue;
             }
-            ServerPlayer existing = findOnline(name);
+            FakePlayerRecord known = findRecordIgnoreCase(name);
+            String botName = known != null ? known.name : name;
+            ServerPlayer existing = findOnline(botName);
             if (existing != null) {
                 // Online bot = nothing to do; online real player = the
                 // name must never be taken over by a bot.
@@ -427,13 +479,13 @@ public class FakePlayerManager {
                 }
                 continue;
             }
-            if (!records.containsKey(name)) {
-                FakePlayerRecord spot = new FakePlayerRecord(name);
+            if (known == null) {
+                FakePlayerRecord spot = new FakePlayerRecord(botName);
+                spot.batch = batch;
                 updateFromPlayer(spot, requester);
-                records.put(name, spot);
+                records.put(botName, spot);
                 recordsChanged = true;
             }
-            String botName = name;
             scheduleDelayed(queued * 100L, () -> spawn(requester, botName));
             queued++;
         }

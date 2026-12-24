@@ -19,6 +19,13 @@ public class FakePlayerRecord {
     public String gameMode = "survival";
     public long lastJoin;
     public long lastLeave;
+    /**
+     * True when this bot was created by a batch summon; such bots live in
+     * the separate batch group in the GUI. Records written before grouping
+     * existed have no such field and load as single (false). The flag is
+     * set once at creation and never moved between groups afterwards.
+     */
+    public boolean batch;
 
     public FakePlayerRecord(String name) {
         this.name = name;
@@ -36,6 +43,7 @@ public class FakePlayerRecord {
         obj.addProperty("gameMode", gameMode);
         obj.addProperty("lastJoin", lastJoin);
         obj.addProperty("lastLeave", lastLeave);
+        obj.addProperty("batch", batch);
         return obj;
     }
 
@@ -57,6 +65,7 @@ public class FakePlayerRecord {
         record.gameMode = getString(obj, "gameMode", record.gameMode);
         record.lastJoin = getLong(obj, "lastJoin");
         record.lastLeave = getLong(obj, "lastLeave");
+        record.batch = getBoolean(obj, "batch");
         return record;
     }
 
@@ -77,6 +86,15 @@ public class FakePlayerRecord {
         }
     }
 
+    private static boolean getBoolean(JsonObject obj, String key) {
+        try {
+            return obj.has(key) && obj.get(key).isJsonPrimitive()
+                    && obj.get(key).getAsBoolean();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static long getLong(JsonObject obj, String key) {
         try {
             return obj.has(key) ? obj.get(key).getAsLong() : 0L;
@@ -87,6 +105,6 @@ public class FakePlayerRecord {
 
     public FakePlayersSyncPayload.BotInfo toBotInfo(boolean online) {
         return new FakePlayersSyncPayload.BotInfo(name, online, x, y, z, dimension,
-                yaw, pitch, gameMode, lastJoin, lastLeave);
+                yaw, pitch, gameMode, lastJoin, lastLeave, batch);
     }
 }

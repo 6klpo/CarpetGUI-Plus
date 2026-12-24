@@ -67,9 +67,10 @@ public record FakePlayersSyncPayload(List<BotInfo> bots, String noticeKey, Strin
     }
 *///?}
 
+    // batch: summoned via batch summon, shown in the separate batch group.
     public record BotInfo(String name, boolean online, double x, double y, double z,
                           String dimension, float yaw, float pitch, String gameMode,
-                          long lastJoin, long lastLeave) {
+                          long lastJoin, long lastLeave, boolean batch) {
         public void write(FriendlyByteBuf buf) {
             buf.writeUtf(name);
             buf.writeBoolean(online);
@@ -82,12 +83,13 @@ public record FakePlayersSyncPayload(List<BotInfo> bots, String noticeKey, Strin
             buf.writeUtf(gameMode);
             buf.writeLong(lastJoin);
             buf.writeLong(lastLeave);
+            buf.writeBoolean(batch);
         }
 
         public static BotInfo read(FriendlyByteBuf buf) {
             return new BotInfo(buf.readUtf(), buf.readBoolean(), buf.readDouble(), buf.readDouble(),
                     buf.readDouble(), buf.readUtf(), buf.readFloat(), buf.readFloat(), buf.readUtf(),
-                    buf.readLong(), buf.readLong());
+                    buf.readLong(), buf.readLong(), buf.readBoolean());
         }
     }
 }

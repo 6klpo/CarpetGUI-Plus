@@ -144,15 +144,24 @@ public class CarpetGUIServerPacketHandler {
                // client's 250ms poll covers the tail.
                scheduleResync(server, player, manager, "", 1, 5, 15);
             }
+            case FakePlayerActionPayload.ACTION_BATCH_SPAWN_AUTO -> {
+               // Count-only batch summon: slot carries how many (server
+               // clamps to 1-20 and auto-generates the names).
+               FakePlayerManager.BatchResult result = manager.batchSpawnAuto(player, payload.slot());
+               sendFakePlayers(player, new FakePlayersSyncPayload(
+                       manager.listBots(), result.noticeKey(), result.noticeArg()));
+               scheduleResync(server, player, manager, "", 1, 5, 15);
+            }
             case FakePlayerActionPayload.ACTION_SPAWN_ALL -> {
-               FakePlayerManager.BatchResult result = manager.spawnAll(player);
+               // slot scopes the group: 0 = single/manual, 1 = batch.
+               FakePlayerManager.BatchResult result = manager.spawnAll(player, payload.slot() == 1);
                sendFakePlayers(player, new FakePlayersSyncPayload(
                        manager.listBots(), result.noticeKey(), result.noticeArg()));
                scheduleResync(server, player, manager, "", 1, 5, 15);
             }
             case FakePlayerActionPayload.ACTION_KILL_ALL -> {
                manager.returnCursor(player);
-               FakePlayerManager.BatchResult result = manager.killAll();
+               FakePlayerManager.BatchResult result = manager.killAll(payload.slot() == 1);
                sendFakePlayers(player, new FakePlayersSyncPayload(
                        manager.listBots(), result.noticeKey(), result.noticeArg()));
                scheduleResync(server, player, manager, "", 1, 5, 15);

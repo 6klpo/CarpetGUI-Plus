@@ -42,10 +42,16 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_RETURN_CURSOR = 10;
     // Batch summon: name carries the spec (bot*5 / bot1,bot2 / bot1-5).
     public static final int ACTION_BATCH_SPAWN = 11;
-    // Summon every recorded offline bot (name ignored).
+    // Summon every recorded offline bot of one group (name ignored,
+    // slot: 0 = single/manual group, 1 = batch group).
     public static final int ACTION_SPAWN_ALL = 12;
-    // Recall every online recorded bot (name ignored).
+    // Recall every online recorded bot of one group (name ignored,
+    // slot: 0 = single/manual group, 1 = batch group).
     public static final int ACTION_KILL_ALL = 13;
+    // Batch summon by count only: slot = how many (1-20), name ignored.
+    // The server auto-generates bot + next free numbers, avoiding existing
+    // records and online real players, and marks the new records batch.
+    public static final int ACTION_BATCH_SPAWN_AUTO = 14;
 
     public static final Type<FakePlayerActionPayload> ID = new Type<>(PacketIDs.FAKE_PLAYER_ACTION_ID);
     public static final StreamCodec<FriendlyByteBuf, FakePlayerActionPayload> CODEC
@@ -112,10 +118,16 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_RETURN_CURSOR = 10;
     // Batch summon: name carries the spec (bot*5 / bot1,bot2 / bot1-5).
     public static final int ACTION_BATCH_SPAWN = 11;
-    // Summon every recorded offline bot (name ignored).
+    // Summon every recorded offline bot of one group (name ignored,
+    // slot: 0 = single/manual group, 1 = batch group).
     public static final int ACTION_SPAWN_ALL = 12;
-    // Recall every online recorded bot (name ignored).
+    // Recall every online recorded bot of one group (name ignored,
+    // slot: 0 = single/manual group, 1 = batch group).
     public static final int ACTION_KILL_ALL = 13;
+    // Batch summon by count only: slot = how many (1-20), name ignored.
+    // The server auto-generates bot + next free numbers, avoiding existing
+    // records and online real players, and marks the new records batch.
+    public static final int ACTION_BATCH_SPAWN_AUTO = 14;
 
     public static final PacketType<FakePlayerActionPayload> ID = PacketType.create(
             PacketIDs.FAKE_PLAYER_ACTION_ID,
@@ -179,10 +191,16 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_RETURN_CURSOR = 10;
     // Batch summon: name carries the spec (bot*5 / bot1,bot2 / bot1-5).
     public static final int ACTION_BATCH_SPAWN = 11;
-    // Summon every recorded offline bot (name ignored).
+    // Summon every recorded offline bot of one group (name ignored,
+    // slot: 0 = single/manual group, 1 = batch group).
     public static final int ACTION_SPAWN_ALL = 12;
-    // Recall every online recorded bot (name ignored).
+    // Recall every online recorded bot of one group (name ignored,
+    // slot: 0 = single/manual group, 1 = batch group).
     public static final int ACTION_KILL_ALL = 13;
+    // Batch summon by count only: slot = how many (1-20), name ignored.
+    // The server auto-generates bot + next free numbers, avoiding existing
+    // records and online real players, and marks the new records batch.
+    public static final int ACTION_BATCH_SPAWN_AUTO = 14;
 
     public static final Identifier ID = PacketIDs.FAKE_PLAYER_ACTION_ID;
 

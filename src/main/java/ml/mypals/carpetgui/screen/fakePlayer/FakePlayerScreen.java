@@ -23,6 +23,7 @@ import ml.mypals.carpetgui.ui.component.LabelComponent;
 import ml.mypals.carpetgui.ui.component.TextBoxComponent;
 import ml.mypals.carpetgui.ui.component.UIComponents;
 import ml.mypals.carpetgui.ui.container.FlowLayout;
+import ml.mypals.carpetgui.ui.container.OverlayContainer;
 import ml.mypals.carpetgui.ui.container.ScrollContainer;
 import ml.mypals.carpetgui.ui.container.UIContainers;
 import ml.mypals.carpetgui.ui.core.Color;
@@ -117,6 +118,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private ScrollContainer<FlowLayout> inventoryScroll;
     private LabelComponent noticeLabel;
     private TextBoxComponent nameBox;
+    /** Batch group section collapsed in the list (both layouts). */
+    private boolean batchCollapsed = false;
+    /** Last count used in the batch-summon popup, offered again next time. */
+    private int lastBatchCount = 5;
+    private OverlayContainer<FlowLayout> batchOverlay;
+    private TextBoxComponent batchCountBox;
+    private LabelComponent batchPreviewLabel;
     // Responsive layout state, recomputed from the shared ScreenUtils
     // breakpoints. Fixed pixel widths are baked into the panels at build
     // time, so a resize / GUI-scale / window-mode change that alters the
@@ -191,6 +199,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     private void finishScreen() {
+        hideBatchPopup();
         // Stop polling (tick only runs while this screen is open, and
         // INSTANCE is cleared) and give any held cursor stack back.
         cancelDrag();
@@ -367,6 +376,15 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 && this.uiAdapter.rootComponent.carpetGUI$focusHandler().focused() == this.nameBox;
         double listProgress = scrollProgress(this.listScroll);
         double inventoryProgress = scrollProgress(this.inventoryScroll);
+        // The batch popup is sized from the window; close it for the panel
+        // rebuild and reopen it at the new width with the typed count kept.
+        boolean batchPopupOpen = this.batchOverlay != null
+                && this.batchOverlay.carpetGUI$parent() != null;
+        String batchCountText = batchPopupOpen && this.batchCountBox != null
+                ? this.batchCountBox.getValue() : null;
+        if (batchPopupOpen) {
+            hideBatchPopup();
+        }
         // Slot components are about to be replaced; a drag in flight would
         // otherwise finish against stale components.
         cancelDrag();
@@ -385,6 +403,9 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         }
         this.pendingListScroll = listProgress;
         this.pendingInventoryScroll = inventoryProgress;
+        if (batchPopupOpen) {
+            openBatchPopup(batchCountText);
+        }
     }
 
     private static double scrollProgress(ScrollContainer<FlowLayout> scroll) {
@@ -509,17 +530,18 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     /**
      * Header controls, always stacked so nothing can overlap or truncate
      * (beta.5 screenshot: input + spawn + refresh squeezed onto one row):
-     * the name input takes a full-width row of its own, then the four
-     * actions (spawn / refresh / spawn all / kill all) share the row(s)
-     * below — one row of four when the column is wide enough for the
-     * longest label, otherwise two rows of two. Same in narrow mode,
-     * where panelInner is the full window width.
+     * the name input takes a full-width row of its own, then spawn /
+     * batch summon / refresh share the row(s) below — one row of three
+     * when the column is wide enough for the longest label, otherwise
+     * two rows. Same in narrow mode, where panelInner is the full window
+     * width. The all-online/all-offline actions live on each group
+     * section header instead, scoped to that group.
      */
     private FlowLayout buildSpawnControls(int panelInner) {
         int inner = Math.max(60, panelInner);
-        // Four across needs ~48px per pill for "全部上线"/"Spawn all".
-        boolean fourAcross = inner >= 204;
-        int buttonRows = fourAcross ? 1 : 2;
+        // Three across needs ~52px per pill for "批量召唤"/"Batch summon".
+        boolean threeAcross = inner >= 156;
+        int buttonRows = threeAcross ? 1 : 2;
         // Input row 18 + gap 4 + button rows of 16 with 4px gaps.
         this.spawnControlsHeight = 18 + 4 + buttonRows * 16 + (buttonRows - 1) * 4;
 
@@ -538,16 +560,15 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
         // Refresh is a manual sync burst, not just the throttled poll.
         List<FlowLayout> buttons = new ArrayList<>();
-        int perRow = fourAcross ? 4 : 2;
+        int perRow = threeAcross ? 3 : 2;
         int buttonW = Math.max(30, (inner - (perRow - 1) * 4) / perRow);
         buttons.add(fixedBtn(Component.translatable("gui.bots.spawn_new"),
                 buttonW, 16, UITheme.TEXT_PRIMARY, this::spawnFromInput));
+        buttons.add(fixedBtn(Component.translatable("gui.bots.batch_summon"),
+                buttonW, 16, UITheme.TEXT_PRIMARY,
+                () -> openBatchPopup(String.valueOf(this.lastBatchCount))));
         buttons.add(fixedBtn(Component.translatable("gui.bots.refresh"),
                 buttonW, 16, UITheme.TEXT_PRIMARY, this::scheduleRefresh));
-        buttons.add(fixedBtn(Component.translatable("gui.bots.spawn_all"),
-                buttonW, 16, UITheme.TEXT_PRIMARY, this::spawnAll));
-        buttons.add(fixedBtn(Component.translatable("gui.bots.kill_all"),
-                buttonW, 16, UITheme.DANGER, this::killAll));
         for (int i = 0; i < buttons.size(); i += perRow) {
             FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
             row.gap(4);
@@ -679,12 +700,113 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         }
         // Panel padding + list padding + scrollbar reserve.
         int rowW = Math.max(80, leftWidth() - 28);
-        for (FakePlayersSyncPayload.BotInfo bot : shown) {
+        // Two separate groups: single/manual bots first, then the batch
+        // group under its own (collapsible) header. Each header carries
+        // all-online/all-offline scoped to its own group only.
+        List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, false);
+        List<FakePlayersSyncPayload.BotInfo> batch = groupBots(shown, true);
+        this.listContent.child(buildGroupHeader(single, rowW, false));
+        if (single.isEmpty()) {
+            this.listContent.child(wrappingLabel(
+                    Component.translatable("gui.bots.group_single_empty"), UITheme.TEXT_MUTED));
+        }
+        for (FakePlayersSyncPayload.BotInfo bot : single) {
             this.listContent.child(buildBotRow(bot, rowW));
+        }
+        this.listContent.child(buildGroupHeader(batch, rowW, true));
+        if (!this.batchCollapsed) {
+            if (batch.isEmpty()) {
+                this.listContent.child(wrappingLabel(
+                        Component.translatable("gui.bots.group_batch_empty"), UITheme.TEXT_MUTED));
+            }
+            for (FakePlayersSyncPayload.BotInfo bot : batch) {
+                this.listContent.child(buildBotRow(bot, rowW));
+            }
         }
     }
 
-    /** Narrow mode: bot picker as chips packed into wrapped rows. */
+    /** Bots of one group (batch=false single/manual, true batch), order kept. */
+    private static List<FakePlayersSyncPayload.BotInfo> groupBots(
+            List<FakePlayersSyncPayload.BotInfo> shown, boolean batch) {
+        List<FakePlayersSyncPayload.BotInfo> group = new ArrayList<>();
+        for (FakePlayersSyncPayload.BotInfo bot : shown) {
+            if (bot.batch() == batch) {
+                group.add(bot);
+            }
+        }
+        return group;
+    }
+
+    /**
+     * Section header for one group: title with online/total count plus its
+     * own all-online/all-offline pills. One row when the title and both
+     * pills fit, otherwise the pills get a row of their own — never
+     * squeezed or overlapping. The batch title toggles collapsing.
+     */
+    private FlowLayout buildGroupHeader(List<FakePlayersSyncPayload.BotInfo> group,
+                                        int width, boolean batch) {
+        long online = group.stream().filter(FakePlayersSyncPayload.BotInfo::online).count();
+        String title = Component.translatable(
+                batch ? "gui.bots.group_batch" : "gui.bots.group_single").getString()
+                + " " + online + "/" + group.size();
+        if (batch) {
+            title = (this.batchCollapsed ? "▸ " : "▾ ") + title;
+        }
+        int spawnW = Minecraft.getInstance().font.width(
+                Component.translatable("gui.bots.spawn_all").getString()) + 14;
+        int killW = Minecraft.getInstance().font.width(
+                Component.translatable("gui.bots.kill_all").getString()) + 14;
+        int titleW = Minecraft.getInstance().font.width(title) + 4;
+        boolean oneRow = titleW + 4 + spawnW + 4 + killW <= width;
+
+        FlowLayout header = UIContainers.verticalFlow(Sizing.fixed(width), Sizing.content());
+        header.gap(3);
+        header.carpetGUI$margins(Insets.top(4));
+        FlowLayout titleRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+        titleRow.gap(4);
+        titleRow.verticalAlignment(VerticalAlignment.CENTER);
+        int titleBudget = oneRow ? width - spawnW - killW - 8 : width;
+        FlowLayout titleBox = UIContainers.horizontalFlow(
+                Sizing.fixed(Math.max(30, titleBudget)), Sizing.fixed(16));
+        titleBox.verticalAlignment(VerticalAlignment.CENTER);
+        titleBox.child(truncatedLabel(title, Math.max(24, titleBudget - 2), UITheme.TEXT_PRIMARY));
+        if (batch) {
+            titleBox.carpetGUI$cursorStyle(CursorStyle.HAND);
+            titleBox.carpetGUI$mouseDown().subscribe((MouseDown) (event, doubled) -> {
+                if (event.button() != 0) {
+                    return false;
+                }
+                this.batchCollapsed = !this.batchCollapsed;
+                rebuildList();
+                return true;
+            });
+        }
+        titleRow.child(titleBox);
+        if (oneRow) {
+            titleRow.child(fixedBtn(Component.translatable("gui.bots.spawn_all"),
+                    spawnW, 16, UITheme.TEXT_PRIMARY, () -> spawnAllGroup(batch)));
+            titleRow.child(fixedBtn(Component.translatable("gui.bots.kill_all"),
+                    killW, 16, UITheme.DANGER, () -> killAllGroup(batch)));
+            header.child(titleRow);
+            return header;
+        }
+        header.child(titleRow);
+        FlowLayout buttonRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+        buttonRow.gap(4);
+        int halfW = Math.max(30, (width - 4) / 2);
+        buttonRow.child(fixedBtn(Component.translatable("gui.bots.spawn_all"),
+                halfW, 16, UITheme.TEXT_PRIMARY, () -> spawnAllGroup(batch)));
+        buttonRow.child(fixedBtn(Component.translatable("gui.bots.kill_all"),
+                halfW, 16, UITheme.DANGER, () -> killAllGroup(batch)));
+        header.child(buttonRow);
+        return header;
+    }
+
+    /**
+     * Narrow mode: bot picker as chips packed into wrapped rows, under the
+     * same two group headers as the wide list (with their scoped
+     * all-online/all-offline pills and the collapsible batch section).
+     */
     private void rebuildChips(List<FakePlayersSyncPayload.BotInfo> shown) {
         this.listContent.clearChildren();
         if (shown.isEmpty()) {
@@ -693,9 +815,28 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             return;
         }
         int inner = Math.max(60, windowWidth() - 28);
+        List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, false);
+        List<FakePlayersSyncPayload.BotInfo> batch = groupBots(shown, true);
+        this.listContent.child(buildGroupHeader(single, inner, false));
+        if (single.isEmpty()) {
+            this.listContent.child(wrappingLabel(
+                    Component.translatable("gui.bots.group_single_empty"), UITheme.TEXT_MUTED));
+        }
+        addChips(single, inner);
+        this.listContent.child(buildGroupHeader(batch, inner, true));
+        if (!this.batchCollapsed) {
+            if (batch.isEmpty()) {
+                this.listContent.child(wrappingLabel(
+                        Component.translatable("gui.bots.group_batch_empty"), UITheme.TEXT_MUTED));
+            }
+            addChips(batch, inner);
+        }
+    }
+
+    private void addChips(List<FakePlayersSyncPayload.BotInfo> group, int inner) {
         FlowLayout row = null;
         int rowUsed = 0;
-        for (FakePlayersSyncPayload.BotInfo bot : shown) {
+        for (FakePlayersSyncPayload.BotInfo bot : group) {
             int chipW = chipWidth(bot, inner);
             if (row == null || rowUsed + 3 + chipW > inner) {
                 row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
@@ -912,8 +1053,10 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         // pending state expires after ~5s if the spawn truly failed.
         this.pendingSpawn.put(name, this.tickCounter + 100);
         if (this.bots.stream().noneMatch(bot -> bot.name().equals(name))) {
-            this.optimisticBots.put(name, new FakePlayersSyncPayload.BotInfo(
-                    name, false, 0, 0, 0, "", 0, 0, "", 0, 0));
+            // Brand-new single summon: single group (an existing record
+            // keeps its own group, handled by shownBots dedupe).
+            this.optimisticBots.putIfAbsent(name, new FakePlayersSyncPayload.BotInfo(
+                    name, false, 0, 0, 0, "", 0, 0, "", 0, 0, false));
         }
         rebuildList();
         sendAction(name, FakePlayerActionPayload.ACTION_SPAWN, 0, false);
@@ -1276,6 +1419,11 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         // something actually changed so scroll/hover state is untouched.
         if (pendingChanged || !this.bots.equals(previous)) {
             rebuildList();
+            // Known records changed under the open popup: refresh its
+            // auto-name preview so it never promises a taken name.
+            if (this.batchOverlay != null && this.batchOverlay.carpetGUI$parent() != null) {
+                updateBatchPreview();
+            }
         }
     }
 
@@ -1336,14 +1484,17 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         // server) for optimistic pending rows; the sync burst confirms
         // or drops them.
         if (name.matches(".*[,;\\s*].*") || name.matches("[A-Za-z_][A-Za-z0-9_]*[0-9]+-[0-9]+")) {
+            // Typed batch format stays as a hidden bonus; new names land
+            // in the batch group, existing records keep their group.
             for (String botName : expandBatchNames(name)) {
                 this.pendingKill.remove(botName);
                 this.pendingSpawn.put(botName, this.tickCounter + 160);
                 if (this.bots.stream().noneMatch(bot -> bot.name().equals(botName))) {
-                    this.optimisticBots.put(botName, new FakePlayersSyncPayload.BotInfo(
-                            botName, false, 0, 0, 0, "", 0, 0, "", 0, 0));
+                    this.optimisticBots.putIfAbsent(botName, new FakePlayersSyncPayload.BotInfo(
+                            botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true));
                 }
             }
+            this.batchCollapsed = false;
             rebuildList();
             sendAction(name, FakePlayerActionPayload.ACTION_BATCH_SPAWN, 0, false);
             return;
@@ -1351,26 +1502,184 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         doSpawn(name);
     }
 
-    private void spawnAll() {
+    /** All-online scoped to one group; the other group is untouched. */
+    private void spawnAllGroup(boolean batch) {
         for (FakePlayersSyncPayload.BotInfo bot : this.bots) {
-            if (!bot.online()) {
+            if (bot.batch() == batch && !bot.online()) {
                 this.pendingKill.remove(bot.name());
                 this.pendingSpawn.put(bot.name(), this.tickCounter + 160);
             }
         }
         rebuildList();
-        sendGlobalAction(FakePlayerActionPayload.ACTION_SPAWN_ALL);
+        sendGlobalAction(FakePlayerActionPayload.ACTION_SPAWN_ALL, batch ? 1 : 0);
     }
 
-    private void killAll() {
+    /** All-offline scoped to one group; the other group is untouched. */
+    private void killAllGroup(boolean batch) {
         for (FakePlayersSyncPayload.BotInfo bot : this.bots) {
-            if (bot.online()) {
+            if (bot.batch() == batch && bot.online()) {
                 this.pendingSpawn.remove(bot.name());
                 this.pendingKill.put(bot.name(), this.tickCounter + 160);
             }
         }
         rebuildList();
-        sendGlobalAction(FakePlayerActionPayload.ACTION_KILL_ALL);
+        sendGlobalAction(FakePlayerActionPayload.ACTION_KILL_ALL, batch ? 1 : 0);
+    }
+
+    // ------------------------------------------------------- batch popup
+
+    /**
+     * Batch-summon popup: asks only how many. Names are fully automatic
+     * (bot + next free numbers) with a live preview; confirm sends just
+     * the count and the server generates the final names, avoiding
+     * existing records and online real players. Acrylic dialog + pill
+     * buttons in the neutral gray theme; width follows the window so
+     * narrow mode never overflows.
+     */
+    private void openBatchPopup(String initialCount) {
+        hideBatchPopup();
+        int dialogW = Math.max(140, Math.min(280, windowWidth() - 16));
+        int inner = dialogW - 16;
+        FlowLayout dialog = UIContainers.verticalFlow(Sizing.fixed(dialogW), Sizing.content());
+        dialog.surface(UITheme.dialog())
+                .alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+        dialog.padding(Insets.of(8));
+        dialog.gap(6);
+        dialog.child(truncatedLabel(
+                Component.translatable("gui.bots.batch_summon").getString(),
+                inner, UITheme.TEXT_PRIMARY));
+        dialog.child(wrappingLabel(
+                Component.translatable("gui.bots.batch_hint"), UITheme.TEXT_SECONDARY));
+
+        FlowLayout countRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+        countRow.gap(6);
+        countRow.verticalAlignment(VerticalAlignment.CENTER);
+        countRow.horizontalAlignment(HorizontalAlignment.CENTER);
+        countRow.child(UIComponents.label(colored(
+                Component.translatable("gui.bots.batch_count").getString(),
+                UITheme.TEXT_PRIMARY)));
+        this.batchCountBox = UIComponents.textBox(Sizing.fixed(52));
+        this.batchCountBox.setMaxLength(2);
+        this.batchCountBox.setFilter(value -> value.matches("[0-9]{0,2}"));
+        this.batchCountBox.setValue(initialCount == null ? "" : initialCount);
+        this.batchCountBox.onChanged().subscribe(
+                (TextBoxComponent.OnChanged) value -> updateBatchPreview());
+        countRow.child(this.batchCountBox);
+        countRow.child(UIComponents.label(colored("(1-20)", UITheme.TEXT_MUTED)));
+        dialog.child(countRow);
+
+        this.batchPreviewLabel = wrappingLabel(Component.empty(), UITheme.TEXT_SECONDARY);
+        dialog.child(this.batchPreviewLabel);
+
+        FlowLayout buttons = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+        buttons.gap(6);
+        int buttonW = Math.max(40, (inner - 6) / 2);
+        buttons.child(fixedBtn(Component.translatable("gui.bots.cancel"),
+                buttonW, 18, UITheme.TEXT_PRIMARY, this::hideBatchPopup));
+        buttons.child(fixedBtn(Component.translatable("gui.bots.batch_confirm"),
+                buttonW, 18, UITheme.TEXT_PRIMARY, this::confirmBatchSummon));
+        dialog.child(buttons);
+
+        this.batchOverlay = UIContainers.<FlowLayout>overlay(dialog);
+        this.batchOverlay.surface(Surface.flat(UITheme.BG_SCRIM));
+        this.batchOverlay.closeOnClick(true);
+        FlowLayout root = (FlowLayout) this.uiAdapter.rootComponent;
+        root.child(root.children().size(), this.batchOverlay);
+        updateBatchPreview();
+        if (this.uiAdapter != null) {
+            FocusHandler focusHandler = this.uiAdapter.rootComponent.carpetGUI$focusHandler();
+            if (focusHandler != null) {
+                focusHandler.focus(this.batchCountBox, UIComponent.FocusSource.MOUSE_CLICK);
+            }
+        }
+    }
+
+    private void hideBatchPopup() {
+        if (this.batchOverlay != null && this.batchOverlay.carpetGUI$parent() != null) {
+            this.batchOverlay.carpetGUI$parent().removeChild(this.batchOverlay);
+        }
+        this.batchOverlay = null;
+        this.batchCountBox = null;
+        this.batchPreviewLabel = null;
+    }
+
+    /** Parsed popup count, or -1 when empty / outside 1-20. */
+    private int batchCount() {
+        if (this.batchCountBox == null) {
+            return -1;
+        }
+        try {
+            int count = Integer.parseInt(this.batchCountBox.getValue().trim());
+            return count >= 1 && count <= 20 ? count : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /**
+     * Client preview of the auto names: bot + next numbers avoiding every
+     * known record (both groups). The server repeats this authoritatively
+     * and also avoids online real players, so a name taken by a real
+     * player shifts the actual names by one number.
+     */
+    private List<String> previewBatchNames(int count) {
+        Set<String> taken = new LinkedHashSet<>();
+        for (FakePlayersSyncPayload.BotInfo bot : shownBots()) {
+            taken.add(bot.name().toLowerCase(java.util.Locale.ROOT));
+        }
+        List<String> names = new ArrayList<>(count);
+        for (int n = 1; names.size() < count; n++) {
+            String candidate = "bot" + n;
+            if (taken.add(candidate)) {
+                names.add(candidate);
+            }
+        }
+        return names;
+    }
+
+    private void updateBatchPreview() {
+        if (this.batchPreviewLabel == null) {
+            return;
+        }
+        int count = batchCount();
+        if (count < 0) {
+            this.batchPreviewLabel.color(Color.ofArgb(UITheme.WARN_AMBER));
+            this.batchPreviewLabel.text(Component.translatable("gui.bots.batch_count_invalid"));
+            return;
+        }
+        this.batchPreviewLabel.color(Color.ofArgb(UITheme.TEXT_SECONDARY));
+        List<String> names = previewBatchNames(count);
+        // Cap the displayed list so a 20-bot preview cannot push the
+        // dialog off a short/narrow window; first names + last still
+        // show the numbering the server will use.
+        String shown = names.size() <= 10
+                ? String.join(", ", names)
+                : String.join(", ", names.subList(0, 8)) + ", …, " + names.get(names.size() - 1);
+        this.batchPreviewLabel.text(Component.translatable("gui.bots.batch_preview", shown));
+    }
+
+    private void confirmBatchSummon() {
+        int count = batchCount();
+        if (count < 0) {
+            updateBatchPreview();
+            return;
+        }
+        this.lastBatchCount = count;
+        // Optimistic batch-group rows for the previewed names; the sync
+        // burst confirms them (or the server's shifted names replace
+        // them and these expire).
+        for (String botName : previewBatchNames(count)) {
+            this.pendingKill.remove(botName);
+            this.pendingSpawn.put(botName, this.tickCounter + 160);
+            if (this.bots.stream().noneMatch(bot -> bot.name().equals(botName))) {
+                this.optimisticBots.putIfAbsent(botName, new FakePlayersSyncPayload.BotInfo(
+                        botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true));
+            }
+        }
+        this.batchCollapsed = false;
+        hideBatchPopup();
+        rebuildList();
+        sendGlobalAction(FakePlayerActionPayload.ACTION_BATCH_SPAWN_AUTO, count);
     }
 
     /**
@@ -1485,12 +1794,15 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         }
     }
 
-    /** Whole-list actions (spawn all / kill all) carry no bot name. */
-    private void sendGlobalAction(int action) {
+    /**
+     * Whole-group actions carry no bot name; slot scopes them (spawn/kill
+     * all: 0 = single group, 1 = batch group; auto batch summon: count).
+     */
+    private void sendGlobalAction(int action, int slot) {
         if (Minecraft.getInstance().getConnection() == null) {
             return;
         }
-        CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload("", action, 0, false));
+        CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload("", action, slot, false));
         scheduleRefresh();
     }
 }
