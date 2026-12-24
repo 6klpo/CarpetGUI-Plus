@@ -160,5 +160,13 @@
   "gui.bots.notice.invalid_slot": "槽位不合法",
   "gui.bots.notice.destination_full": "对方背包放不下了",
   "gui.bots.notice.partially_moved": "背包空间不足，只转移了一部分",
-  "gui.bots.notice.transfer_failed": "转移失败，见日志"
+  "gui.bots.notice.transfer_failed": "转移失败，见日志",
+  "gui.rulegroups.invalid_name": "组名不合法：不能包含路径分隔符、.. 或 <>:\"/\\|?* 等字符",
+  "gui.rulegroups.save_failed": "规则组保存失败，见日志",
+  "gui.rulegroups.execute_sent": "已发送 %s 条命令；如服务器拒绝，见聊天提示",
+  "gui.rulegroups.confirm_custom.title": "执行非规则命令？",
+  "gui.rulegroups.confirm_custom.body": "该规则组包含 %s 条不是普通规则设置的命令：",
+  "gui.rulegroups.confirm_custom.execute": "仍然执行",
+  "gui.tip.remove_default": "(移除默认) ",
+  "gui.tip.command_sent": "已发送：%s（服务器拒绝时见聊天提示）"
 }

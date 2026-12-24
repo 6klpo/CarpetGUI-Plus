@@ -164,8 +164,15 @@ public interface UIComponent extends PositionedRectangle {
    }
 
    default void carpetGUI$remove() {
-      if (this.carpetGUI$hasParent()) {
-         this.carpetGUI$parent().queue(() -> this.carpetGUI$parent().removeChild(this));
+      ParentUIComponent parent = this.carpetGUI$parent();
+      if (parent != null) {
+         parent.queue(() -> {
+            // The parent may have changed (or been detached) by the time
+            // the queued task runs; only remove from the captured parent.
+            if (this.carpetGUI$parent() == parent) {
+               parent.removeChild(this);
+            }
+         });
       }
    }
 
@@ -222,7 +229,7 @@ public interface UIComponent extends PositionedRectangle {
 
    default Size carpetGUI$fullSize() {
       Insets margins = (Insets)this.carpetGUI$margins().get();
-      return Size.of(this.carpetGUI$width() + margins.horizontal(), this.carpetGUI$height() + margins.vertical());
+      return Size.of(Math.max(0, this.carpetGUI$width() + margins.horizontal()), Math.max(0, this.carpetGUI$height() + margins.vertical()));
    }
 
    @Contract(

@@ -70,6 +70,9 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    public ScrollContainer<C> child(C newChild) {
+      if (newChild == null) {
+         return this;
+      }
       if (this.child != null) {
          this.child.carpetGUI$dismount(UIComponent.DismountReason.REMOVED);
       }
@@ -80,28 +83,41 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    protected int determineHorizontalContentSize(Sizing sizing) {
-      if (this.direction == ScrollContainer.ScrollDirection.VERTICAL) {
-         return this.child.carpetGUI$fullSize().width() + ((Insets)this.padding.get()).horizontal();
-      } else {
-         throw new UnsupportedOperationException("Horizontal ScrollContainer cannot be horizontally content-sized");
-      }
+      // Content-sizing along the scroll axis is unsupported; fall back to
+      // the padding instead of crashing layout for the whole screen.
+      int childWidth = this.direction == ScrollContainer.ScrollDirection.VERTICAL && this.child != null
+            ? this.child.carpetGUI$fullSize().width() : 0;
+      return Math.max(0, childWidth + ((Insets)this.padding.get()).horizontal());
    }
 
    protected int determineVerticalContentSize(Sizing sizing) {
-      if (this.direction == ScrollContainer.ScrollDirection.HORIZONTAL) {
-         return this.child.carpetGUI$fullSize().height() + ((Insets)this.padding.get()).vertical();
-      } else {
-         throw new UnsupportedOperationException("Vertical ScrollContainer cannot be vertically content-sized");
-      }
+      int childHeight = this.direction == ScrollContainer.ScrollDirection.HORIZONTAL && this.child != null
+            ? this.child.carpetGUI$fullSize().height() : 0;
+      return Math.max(0, childHeight + ((Insets)this.padding.get()).vertical());
    }
 
    public void layout(Size space) {
+      if (this.child == null) {
+         this.maxScroll = 0;
+         this.scrollOffset = 0.0;
+         this.currentScrollPosition = 0.0;
+         this.childSize = 0;
+         return;
+      }
       this.child.carpetGUI$inflate(this.calculateChildSpace(space));
       this.child.carpetGUI$mount(this, this.childMountX(), this.childMountY());
       this.maxScroll = Math.max(0, (Integer)this.direction.sizeGetter.apply(this.child) - ((Integer)this.direction.sizeGetter.apply(this) - (Integer)this.direction.insetGetter.apply((Insets)this.padding.get())));
-      this.scrollOffset = Mth.clamp(this.scrollOffset, (double)0.0F, (double)this.maxScroll + (double)0.5F);
-      this.childSize = (Integer)this.direction.sizeGetter.apply(this.child);
+      this.scrollOffset = clampScroll(this.scrollOffset, this.maxScroll);
+      this.currentScrollPosition = clampScroll(this.currentScrollPosition, this.maxScroll);
+      this.childSize = Math.max(0, (Integer)this.direction.sizeGetter.apply(this.child));
       this.lastScrollPosition = -1;
+   }
+
+   private static double clampScroll(double value, int maxScroll) {
+      if (!Double.isFinite(value)) {
+         return 0.0;
+      }
+      return Mth.clamp(value, 0.0, (double)Math.max(0, maxScroll));
    }
 
    protected int childMountX() {
@@ -116,7 +132,11 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
 
    protected void parentUpdate(float delta, int mouseX, int mouseY) {
       super.parentUpdate(delta, mouseX, mouseY);
-      this.currentScrollPosition += computeDelta(this.currentScrollPosition, this.scrollOffset, (double)delta * (double)0.5F);
+      if (Float.isFinite(delta)) {
+         this.currentScrollPosition = clampScroll(
+               this.currentScrollPosition + computeDelta(this.currentScrollPosition, this.scrollOffset, (double)delta * (double)0.5F),
+               this.maxScroll);
+      }
    }
 
    private static double computeDelta(double current, double target, double delta) {
@@ -126,6 +146,10 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
+      if (this.child == null) {
+         super.carpetGUI$draw(graphics, mouseX, mouseY, partialTicks, delta);
+         return;
+      }
       super.carpetGUI$draw(graphics, mouseX, mouseY, partialTicks, delta);
       int effectiveScrollOffset = this.scrollStep > 0 ? (int)this.scrollOffset / this.scrollStep * this.scrollStep : (int)this.currentScrollPosition;
       if (this.scrollStep > 0 && (double)this.maxScroll - this.scrollOffset == (double)-1.0F) {
@@ -139,24 +163,35 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
       }
 
       graphics.push();
-      double visualOffset = -(this.currentScrollPosition % (double)1.0F);
-      if (visualOffset > 0.9999999 || visualOffset < 1.0E-7) {
-         visualOffset = (double)0.0F;
-      }
+      try {
+         double visualOffset = -(this.currentScrollPosition % (double)1.0F);
+         if (!Double.isFinite(visualOffset) || visualOffset > 0.9999999 || visualOffset < 1.0E-7) {
+            visualOffset = (double)0.0F;
+         }
 
-      graphics.translate((float)this.direction.choose(visualOffset, (double)0.0F), (float)this.direction.choose((double)0.0F, visualOffset));
-      this.drawChildren(graphics, mouseX, mouseY, partialTicks, delta, this.childView);
-      graphics.pop();
+         graphics.translate((float)this.direction.choose(visualOffset, (double)0.0F), (float)this.direction.choose((double)0.0F, visualOffset));
+         this.drawChildren(graphics, mouseX, mouseY, partialTicks, delta, this.childView);
+      } finally {
+         graphics.pop();
+      }
       if (this.isInScrollbar((double)mouseX, (double)mouseY) || this.scrollbaring) {
          this.lastScrollbarInteractTime = System.currentTimeMillis() + 1500L;
       }
 
       Insets padding = (Insets)this.padding.get();
-      int selfSize = (Integer)this.direction.sizeGetter.apply(this);
-      int contentSize = (Integer)this.direction.sizeGetter.apply(this) - (Integer)this.direction.insetGetter.apply(padding);
+      int selfSize = Math.max(0, (Integer)this.direction.sizeGetter.apply(this));
+      int contentSize = Math.max(0, (Integer)this.direction.sizeGetter.apply(this) - (Integer)this.direction.insetGetter.apply(padding));
       this.scrollbarOffset = this.direction == ScrollContainer.ScrollDirection.VERTICAL ? this.x + this.width - padding.right() - this.scrollbarThiccness : this.y + this.height - padding.bottom() - this.scrollbarThiccness;
-      this.lastScrollbarLength = this.fixedScrollbarLength == 0 ? Math.min(Math.floor((double)((float)selfSize / (float)this.childSize * (float)contentSize)), (double)contentSize) : (double)this.fixedScrollbarLength;
-      double scrollbarPosition = this.maxScroll != 0 ? this.currentScrollPosition / (double)this.maxScroll * ((double)contentSize - this.lastScrollbarLength) : (double)0.0F;
+      if (this.fixedScrollbarLength > 0) {
+         this.lastScrollbarLength = Math.min((double)this.fixedScrollbarLength, (double)contentSize);
+      } else if (this.childSize > 0 && contentSize > 0) {
+         this.lastScrollbarLength = Mth.clamp(Math.floor((double)((float)selfSize / (float)this.childSize * (float)contentSize)), 0.0, (double)contentSize);
+      } else {
+         this.lastScrollbarLength = (double)contentSize;
+      }
+      double scrollbarPosition = this.maxScroll > 0
+            ? Mth.clamp(this.currentScrollPosition / (double)this.maxScroll, 0.0, 1.0) * Math.max(0.0, (double)contentSize - this.lastScrollbarLength)
+            : (double)0.0F;
       if (this.direction == ScrollContainer.ScrollDirection.VERTICAL) {
          this.scrollbar.draw(graphics, this.scrollbarOffset, (int)((double)this.y + scrollbarPosition + (double)padding.top()), this.scrollbarThiccness, (int)this.lastScrollbarLength, this.scrollbarOffset, this.y + padding.top(), this.scrollbarThiccness, this.height - padding.vertical(), this.lastScrollbarInteractTime, this.direction, this.maxScroll > 0);
       } else {
@@ -166,10 +201,15 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    public boolean carpetGUI$canFocus(UIComponent.FocusSource source) {
-      return true;
+      // Nothing to scroll: do not become a Tab stop.
+      return this.maxScroll > 0;
    }
 
    public boolean carpetGUI$onMouseScroll(double mouseX, double mouseY, double amount) {
+      if (this.child == null || !Double.isFinite(amount)
+            || !this.carpetGUI$isInBoundingBox((double)this.x + mouseX, (double)this.y + mouseY)) {
+         return false;
+      }
       if (this.child.carpetGUI$onMouseScroll((double)this.x + mouseX - (double)this.child.carpetGUI$x(), (double)this.y + mouseY - (double)this.child.carpetGUI$y(), amount)) {
          return true;
       } else {
@@ -186,7 +226,7 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    public boolean carpetGUI$onMouseDown(MouseButtonEvent click, boolean doubled) {
       double mouseX = (double)this.x + click.x();
       double mouseY = (double)this.y + click.y();
-      if (this.isInScrollbar(mouseX, mouseY)) {
+      if (click.button() == 0 && this.isInScrollbar(mouseX, mouseY)) {
          this.scrollbaring = true;
          this.lastScrollbarInteractTime = System.currentTimeMillis() + 1500L;
          Insets padding = (Insets)this.padding.get();
@@ -205,7 +245,9 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    public boolean carpetGUI$onMouseDrag(MouseButtonEvent click, double deltaX, double deltaY) {
-      if (!this.scrollbaring && !this.isInScrollbar((double)this.x + click.x(), (double)this.y + click.y())) {
+      if (!this.scrollbaring) {
+         // Drags that merely pass over the scrollbar belong to the child
+         // under the cursor, not to the scrollbar.
          return super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
       } else {
          double delta = this.direction.choose(deltaX, deltaY);
@@ -222,6 +264,9 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    public boolean carpetGUI$onKeyPress(KeyEvent input) {
+      if (this.maxScroll <= 0) {
+         return super.carpetGUI$onKeyPress(input);
+      }
       if (input.key() == this.direction.lessKeycode) {
          this.scrollBy((double)-10.0F, false, true);
       } else if (input.key() == this.direction.moreKeycode) {
@@ -231,14 +276,17 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
          this.lastScrollbarInteractTime = System.currentTimeMillis() + 1250L;
       } else if (input.key() == 266) {
          this.scrollBy(this.direction.choose((double)this.width, (double)this.height) * -0.8, false, true);
+      } else {
+         return super.carpetGUI$onKeyPress(input);
       }
 
-      return false;
+      return true;
    }
 
    public boolean carpetGUI$onMouseUp(MouseButtonEvent click) {
+      boolean wasScrollbaring = this.scrollbaring;
       this.scrollbaring = false;
-      return true;
+      return wasScrollbaring || super.carpetGUI$onMouseUp(click);
    }
 
    public @Nullable UIComponent childAt(int x, int y) {
@@ -246,7 +294,10 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    protected void scrollBy(double offset, boolean instant, boolean showScrollbar) {
-      this.scrollOffset = Mth.clamp(this.scrollOffset + offset, (double)0.0F, (double)this.maxScroll + (double)0.5F);
+      if (!Double.isFinite(offset)) {
+         return;
+      }
+      this.scrollOffset = clampScroll(this.scrollOffset + offset, this.maxScroll);
       if (instant) {
          this.currentScrollPosition = this.scrollOffset;
       }
@@ -258,6 +309,9 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    protected boolean isInScrollbar(double mouseX, double mouseY) {
+      if (this.maxScroll <= 0) {
+         return false;
+      }
       int minThickness = Math.max(6, this.scrollbarThiccness);
       Insets padding = (Insets)this.padding.get();
       int minOffset = this.direction == ScrollContainer.ScrollDirection.VERTICAL
@@ -267,6 +321,9 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    public ScrollContainer<C> scrollTo(UIComponent component) {
+      if (component == null) {
+         return this;
+      }
       if (this.direction == ScrollContainer.ScrollDirection.VERTICAL) {
          this.scrollOffset = Mth.clamp(this.scrollOffset - (double)(this.y - component.carpetGUI$y() + ((Insets)component.carpetGUI$margins().get()).top()), (double)0.0F, (double)this.maxScroll);
       } else {
@@ -280,12 +337,14 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    from = 0L,
    to = 1L
 ) double progress) {
-      this.scrollOffset = (double)this.maxScroll * progress;
+      this.scrollOffset = Double.isFinite(progress)
+            ? clampScroll((double)this.maxScroll * Mth.clamp(progress, 0.0, 1.0), this.maxScroll)
+            : 0.0;
       return this;
    }
 
    public ScrollContainer<C> scrollbarThiccness(int scrollbarThiccness) {
-      this.scrollbarThiccness = scrollbarThiccness;
+      this.scrollbarThiccness = Math.max(0, scrollbarThiccness);
       return this;
    }
 
@@ -294,7 +353,9 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    public ScrollContainer<C> scrollbar(Scrollbar scrollbar) {
-      this.scrollbar = scrollbar;
+      if (scrollbar != null) {
+         this.scrollbar = scrollbar;
+      }
       return this;
    }
 
@@ -303,7 +364,7 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    public ScrollContainer<C> scrollStep(int scrollStep) {
-      this.scrollStep = scrollStep;
+      this.scrollStep = Math.max(0, scrollStep);
       return this;
    }
 
@@ -312,7 +373,7 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    public ScrollContainer<C> fixedScrollbarLength(int fixedScrollbarLength) {
-      this.fixedScrollbarLength = fixedScrollbarLength;
+      this.fixedScrollbarLength = Math.max(0, fixedScrollbarLength);
       return this;
    }
 

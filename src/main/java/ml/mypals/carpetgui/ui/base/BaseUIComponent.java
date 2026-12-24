@@ -79,8 +79,8 @@ public abstract class BaseUIComponent implements UIComponent {
       Sizing horizontalSizing = (Sizing)this.horizontalSizing.get();
       Sizing verticalSizing = (Sizing)this.verticalSizing.get();
       Insets margins = (Insets)this.margins.get();
-      this.width = horizontalSizing.inflate(this.space.width() - margins.horizontal(), this::determineHorizontalContentSize);
-      this.height = verticalSizing.inflate(this.space.height() - margins.vertical(), this::determineVerticalContentSize);
+      this.width = Math.max(0, horizontalSizing.inflate(this.space.width() - margins.horizontal(), this::determineHorizontalContentSize));
+      this.height = Math.max(0, verticalSizing.inflate(this.space.height() - margins.vertical(), this::determineVerticalContentSize));
    }
 
    protected void notifyParentIfMounted() {
@@ -220,12 +220,12 @@ public abstract class BaseUIComponent implements UIComponent {
    }
 
    public BaseUIComponent carpetGUI$cursorStyle(CursorStyle style) {
-      this.cursorStyle = style;
+      this.cursorStyle = style == null ? CursorStyle.NONE : style;
       return this;
    }
 
    public UIComponent carpetGUI$tooltip(List<ClientTooltipComponent> tooltip) {
-      this.tooltip = tooltip;
+      this.tooltip = tooltip == null ? List.of() : tooltip;
       return this;
    }
 
@@ -240,6 +240,13 @@ public abstract class BaseUIComponent implements UIComponent {
    }
 
    public void carpetGUI$dismount(UIComponent.DismountReason reason) {
+      if (reason == UIComponent.DismountReason.REMOVED) {
+         FocusHandler handler = this.carpetGUI$focusHandler();
+         if (handler != null && handler.focused() == this) {
+            handler.focus(null, UIComponent.FocusSource.MOUSE_CLICK);
+         }
+         this.hovered = false;
+      }
       this.parent = null;
       this.mounted = false;
    }

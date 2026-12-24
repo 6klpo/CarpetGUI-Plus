@@ -24,17 +24,28 @@ public class EventStream<T> {
    }
 
    public void addSubscriber(T subscriber) {
+      if (subscriber == null) {
+         return;
+      }
+      for (T existing : this.subscribers) {
+         if (existing == subscriber) {
+            return;
+         }
+      }
       this.subscribers.add(subscriber);
       this.regenerateSink();
    }
 
    public void removeSubscriber(T subscriber) {
-      this.subscribers.remove(subscriber);
-      this.regenerateSink();
+      if (subscriber != null && this.subscribers.remove(subscriber)) {
+         this.regenerateSink();
+      }
    }
 
    protected void regenerateSink() {
-      this.sink = (T)this.sinkFactory.apply(this.subscribers);
+      // Dispatch over a snapshot: subscribers may cancel (or subscribe) while
+      // an event is being delivered, which must not CME or re-enter this list.
+      this.sink = (T)this.sinkFactory.apply(new ArrayList<>(this.subscribers));
    }
 
    public class Subscription {

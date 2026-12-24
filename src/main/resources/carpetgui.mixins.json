@@ -4,7 +4,6 @@
   "compatibilityLevel": "${java}",
   "plugin": "ml.mypals.carpetgui.mixin.CarpetGUIMixinPlugin",
   "mixins": [
-    "CarpetClientNetworkMixin",
     "GamerulesMixin",
     "accessors.CommandSourceStackMixin",
     "accessors.GameRulesAccessor",
@@ -16,6 +15,7 @@
     "defaultRequire": 1
   },
   "client": [
+    "CarpetClientNetworkMixin",
     "accessors.KeyMappingAccessor",
     "ui.AbstractWidgetAccessor",
     "ui.AbstractWidgetMixin",

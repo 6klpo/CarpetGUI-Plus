@@ -3,6 +3,7 @@ package ml.mypals.carpetgui.ui.base;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import ml.mypals.carpetgui.ui.UI;
 import ml.mypals.carpetgui.ui.core.HorizontalAlignment;
 import ml.mypals.carpetgui.ui.core.Insets;
 import ml.mypals.carpetgui.ui.core.OwoUIGraphics;
@@ -53,9 +54,22 @@ public abstract class BaseParentUIComponent extends BaseUIComponent implements P
       this.updateChildren(delta, mouseX, mouseY);
       super.carpetGUI$update(delta, mouseX, mouseY);
       this.parentUpdate(delta, mouseX, mouseY);
-      if (this.taskQueue != null) {
-         this.taskQueue.forEach(Runnable::run);
+      if (this.taskQueue != null && !this.taskQueue.isEmpty()) {
+         // Drain a snapshot and clear first: tasks queued while draining run
+         // next frame, and a failing task is dropped instead of being
+         // retried (and re-throwing) every frame.
+         ArrayList<Runnable> pending = new ArrayList<>(this.taskQueue);
          this.taskQueue.clear();
+         for (Runnable task : pending) {
+            if (task == null) {
+               continue;
+            }
+            try {
+               task.run();
+            } catch (Throwable error) {
+               UI.LOGGER.error("Queued UI task failed", error);
+            }
+         }
       }
 
    }
@@ -72,9 +86,18 @@ public abstract class BaseParentUIComponent extends BaseUIComponent implements P
    }
 
    public void queue(Runnable task) {
-      if (this.taskQueue == null) {
+      if (task == null) {
+         return;
+      }
+      if (this.taskQueue != null) {
+         this.taskQueue.add(task);
+      } else if (this.parent != null) {
          this.parent.queue(task);
       } else {
+         // Not mounted yet (or already detached): keep the task locally
+         // instead of NPE-ing on a null parent. carpetGUI$update drains it
+         // once this component is part of a tree again.
+         this.taskQueue = new ArrayList<>();
          this.taskQueue.add(task);
       }
 
@@ -134,7 +157,9 @@ public abstract class BaseParentUIComponent extends BaseUIComponent implements P
       super.carpetGUI$mount(parent, x, y);
       if (parent == null && this.focusHandler == null) {
          this.focusHandler = new FocusHandler(this);
-         this.taskQueue = new ArrayList();
+         if (this.taskQueue == null) {
+            this.taskQueue = new ArrayList<>();
+         }
       }
 
    }
@@ -143,8 +168,10 @@ public abstract class BaseParentUIComponent extends BaseUIComponent implements P
       if (!this.space.equals(space) || this.dirty) {
          this.space = space;
 
-         for(UIComponent child : this.children()) {
-            child.carpetGUI$dismount(UIComponent.DismountReason.LAYOUT_INFLATION);
+         for(UIComponent child : new ArrayList<>(this.children())) {
+            if (child != null) {
+               child.carpetGUI$dismount(UIComponent.DismountReason.LAYOUT_INFLATION);
+            }
          }
 
          super.carpetGUI$inflate(space);
@@ -190,7 +217,7 @@ public abstract class BaseParentUIComponent extends BaseUIComponent implements P
    }
 
    public boolean carpetGUI$onMouseDown(MouseButtonEvent click, boolean doubled) {
-      if (this.focusHandler != null) {
+      if (this.focusHandler != null && click.button() == 0) {
          this.focusHandler.updateClickFocus((double)this.x + click.x(), (double)this.y + click.y());
       }
 
@@ -198,12 +225,23 @@ public abstract class BaseParentUIComponent extends BaseUIComponent implements P
    }
 
    public boolean carpetGUI$onMouseUp(MouseButtonEvent click) {
-      if (this.focusHandler != null && this.focusHandler.focused() != null) {
-         UIComponent focused = this.focusHandler.focused();
-         return focused.carpetGUI$onMouseUp(new MouseButtonEvent((double)this.x + click.x() - (double)focused.carpetGUI$x(), (double)this.y + click.y() - (double)focused.carpetGUI$y(), click.buttonInfo()));
-      } else {
-         return super.carpetGUI$onMouseUp(click);
+      double absX = (double)this.x + click.x();
+      double absY = (double)this.y + click.y();
+      UIComponent focused = this.focusHandler != null ? this.focusHandler.focused() : null;
+      if (focused != null && focused != this) {
+         // Capture semantics first: the focused component (e.g. a slider
+         // being dragged) sees the release even outside its bounds.
+         if (focused.carpetGUI$onMouseUp(new MouseButtonEvent(absX - (double)focused.carpetGUI$x(), absY - (double)focused.carpetGUI$y(), click.buttonInfo()))) {
+            return true;
+         }
+         if (focused.carpetGUI$isInBoundingBox(absX, absY)) {
+            // Already offered to the focused component above; do not offer
+            // it again through the hover-target dispatch below.
+            return super.carpetGUI$onMouseUp(click);
+         }
       }
+      // Otherwise bubble to the component actually under the cursor.
+      return ParentUIComponent.super.carpetGUI$onMouseUp(click) || super.carpetGUI$onMouseUp(click);
    }
 
    public boolean carpetGUI$onMouseScroll(double mouseX, double mouseY, double amount) {
@@ -211,44 +249,63 @@ public abstract class BaseParentUIComponent extends BaseUIComponent implements P
    }
 
    public boolean carpetGUI$onMouseDrag(MouseButtonEvent click, double deltaX, double deltaY) {
-      if (this.focusHandler != null && this.focusHandler.focused() != null) {
-         UIComponent focused = this.focusHandler.focused();
-         return focused.carpetGUI$onMouseDrag(new MouseButtonEvent((double)this.x + click.x() - (double)focused.carpetGUI$x(), (double)this.y + click.y() - (double)focused.carpetGUI$y(), click.buttonInfo()), deltaX, deltaY);
-      } else {
-         return super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
+      double absX = (double)this.x + click.x();
+      double absY = (double)this.y + click.y();
+      UIComponent focused = this.focusHandler != null ? this.focusHandler.focused() : null;
+      if (focused != null && focused != this) {
+         if (focused.carpetGUI$onMouseDrag(new MouseButtonEvent(absX - (double)focused.carpetGUI$x(), absY - (double)focused.carpetGUI$y(), click.buttonInfo()), deltaX, deltaY)) {
+            return true;
+         }
+         if (focused.carpetGUI$isInBoundingBox(absX, absY)) {
+            return super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
+         }
       }
+      return ParentUIComponent.super.carpetGUI$onMouseDrag(click, deltaX, deltaY) || super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
    }
 
    public boolean carpetGUI$onKeyPress(KeyEvent input) {
       if (this.focusHandler == null) {
-         return false;
-      } else {
-         if (input.isCycleFocus()) {
-            this.focusHandler.cycle(!input.hasShiftDown());
-         } else if ((input.isUp() || input.isDown() || input.isLeft() || input.isRight()) && input.hasAltDown()) {
-            this.focusHandler.moveFocus(input.key());
-         } else if (this.focusHandler.focused() != null) {
-            return this.focusHandler.focused().carpetGUI$onKeyPress(input);
-         }
-
+         // Nested container: still deliver to this component's own stream.
          return super.carpetGUI$onKeyPress(input);
       }
+      if (input.isCycleFocus()) {
+         this.focusHandler.cycle(!input.hasShiftDown());
+         return true;
+      }
+      if ((input.isUp() || input.isDown() || input.isLeft() || input.isRight()) && input.hasAltDown()) {
+         this.focusHandler.moveFocus(input.key());
+         return true;
+      }
+      UIComponent focused = this.focusHandler.focused();
+      if (focused != null && focused != this && focused.carpetGUI$onKeyPress(input)) {
+         return true;
+      }
+      // Fall through to the root stream even when something is focused.
+      // OverlayContainer subscribes its Escape-to-close handler there;
+      // returning the focused component's result directly made Esc a no-op
+      // whenever any component held focus.
+      return super.carpetGUI$onKeyPress(input);
    }
 
    public boolean carpetGUI$onCharTyped(CharacterEvent input) {
       if (this.focusHandler == null) {
-         return false;
-      } else {
-         return this.focusHandler.focused() != null ? this.focusHandler.focused().carpetGUI$onCharTyped(input) : super.carpetGUI$onCharTyped(input);
+         return super.carpetGUI$onCharTyped(input);
       }
+      UIComponent focused = this.focusHandler.focused();
+      if (focused != null && focused != this && focused.carpetGUI$onCharTyped(input)) {
+         return true;
+      }
+      return super.carpetGUI$onCharTyped(input);
    }
 
    public void carpetGUI$updateX(int x) {
       int offset = x - this.x;
       super.carpetGUI$updateX(x);
 
-      for(UIComponent child : this.children()) {
-         child.carpetGUI$updateX(child.carpetGUI$baseX() + offset);
+      for(UIComponent child : new ArrayList<>(this.children())) {
+         if (child != null) {
+            child.carpetGUI$updateX(child.carpetGUI$baseX() + offset);
+         }
       }
 
    }
@@ -257,8 +314,10 @@ public abstract class BaseParentUIComponent extends BaseUIComponent implements P
       int offset = y - this.y;
       super.carpetGUI$updateY(y);
 
-      for(UIComponent child : this.children()) {
-         child.carpetGUI$updateY(child.carpetGUI$baseY() + offset);
+      for(UIComponent child : new ArrayList<>(this.children())) {
+         if (child != null) {
+            child.carpetGUI$updateY(child.carpetGUI$baseY() + offset);
+         }
       }
 
    }
@@ -283,25 +342,31 @@ public abstract class BaseParentUIComponent extends BaseUIComponent implements P
    }
 
    protected void drawChildren(OwoUIGraphics context, int mouseX, int mouseY, float partialTicks, float delta, List<? extends UIComponent> children) {
+      boolean scissored = false;
       if (!this.allowOverflow) {
          Insets padding = (Insets)this.padding.get();
-         context.enableScissor(this.x + padding.left(), this.y + padding.top(), this.x + padding.left() + this.width - padding.horizontal(), this.y + padding.top() + this.height - padding.vertical());
+         int scissorX = this.x + padding.left();
+         int scissorY = this.y + padding.top();
+         context.enableScissor(scissorX, scissorY, Math.max(scissorX, this.x + padding.left() + this.width - padding.horizontal()), Math.max(scissorY, this.y + padding.top() + this.height - padding.vertical()));
+         scissored = true;
       }
 
-      FocusHandler focusHandler = this.carpetGUI$focusHandler();
+      try {
+         FocusHandler focusHandler = this.carpetGUI$focusHandler();
 
-      for(int i = 0; i < children.size(); ++i) {
-         UIComponent child = (UIComponent)children.get(i);
-         if (context.intersectsScissor(child)) {
-            child.carpetGUI$draw(context, mouseX, mouseY, partialTicks, delta);
-            if (focusHandler.lastFocusSource() == UIComponent.FocusSource.KEYBOARD_CYCLE && focusHandler.focused() == child) {
-               child.drawFocusHighlight(context, mouseX, mouseY, partialTicks, delta);
+         for(UIComponent child : new ArrayList<>(children)) {
+            if (child != null && context.intersectsScissor(child)) {
+               child.carpetGUI$draw(context, mouseX, mouseY, partialTicks, delta);
+               if (focusHandler != null && focusHandler.lastFocusSource() == UIComponent.FocusSource.KEYBOARD_CYCLE && focusHandler.focused() == child) {
+                  child.drawFocusHighlight(context, mouseX, mouseY, partialTicks, delta);
+               }
             }
          }
-      }
-
-      if (!this.allowOverflow) {
-         context.disableScissor();
+      } finally {
+         // A throwing child must not leak the scissor into later rendering.
+         if (scissored) {
+            context.disableScissor();
+         }
       }
 
    }
@@ -312,7 +377,7 @@ public abstract class BaseParentUIComponent extends BaseUIComponent implements P
 
    protected Size calculateChildSpace(Size thisSpace) {
       Insets padding = (Insets)this.padding.get();
-      return Size.of(lerpInt(((Sizing)this.horizontalSizing.get()).contentFactor(), this.width - padding.horizontal(), thisSpace.width() - padding.horizontal()), lerpInt(((Sizing)this.verticalSizing.get()).contentFactor(), this.height - padding.vertical(), thisSpace.height() - padding.vertical()));
+      return Size.of(Math.max(0, lerpInt(((Sizing)this.horizontalSizing.get()).contentFactor(), this.width - padding.horizontal(), thisSpace.width() - padding.horizontal())), Math.max(0, lerpInt(((Sizing)this.verticalSizing.get()).contentFactor(), this.height - padding.vertical(), thisSpace.height() - padding.vertical())));
    }
 
    public BaseParentUIComponent carpetGUI$positioning(Positioning positioning) {

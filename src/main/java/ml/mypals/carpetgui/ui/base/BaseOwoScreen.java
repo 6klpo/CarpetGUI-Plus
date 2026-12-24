@@ -29,11 +29,13 @@ import org.jetbrains.annotations.Nullable;
 public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen {
    protected OwoUIAdapter<R> uiAdapter;
    protected boolean invalid;
+   protected boolean tooltipCallbackRegistered;
 
    protected BaseOwoScreen(Component title) {
       super(title);
       this.uiAdapter = null;
       this.invalid = false;
+      this.tooltipCallbackRegistered = false;
    }
 
    protected BaseOwoScreen() {
@@ -67,15 +69,21 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
             //?}
          }
 
-         //? if <1.20 {
-         /*ScreenEvents.afterRender(this).register((screen, poseStack, mouseX, mouseY, tickDelta) -> this.drawComponentTooltip(new GuiGraphics(Minecraft.getInstance(), poseStack, Minecraft.getInstance().renderBuffers().bufferSource()), mouseX, mouseY, tickDelta));
-         *///?} elif <26.1 {
-         /*ScreenEvents.afterRender(this).register((ScreenEvents.AfterRender)(screen, drawContext, mouseX, mouseY, tickDelta) -> this.drawComponentTooltip(drawContext, mouseX, mouseY, tickDelta));
-         *///?} elif >=26.4 {
-         /*ScreenEvents.afterExtract(this).register((screen, drawContext) -> this.drawComponentTooltip(drawContext, drawContext.mouseX(), drawContext.mouseY(), drawContext.partialTicks()));
-         *///?} else {
-         ScreenEvents.afterExtract(this).register((ScreenEvents.AfterExtract)(screen, drawContext, mouseX, mouseY, tickDelta) -> this.drawComponentTooltip(drawContext, mouseX, mouseY, tickDelta));
-         //?}
+         // init() runs again on every resize; the Fabric screen event is
+         // bound to this screen instance, so register the tooltip callback
+         // exactly once or tooltips are drawn once per past resize.
+         if (!this.tooltipCallbackRegistered) {
+            this.tooltipCallbackRegistered = true;
+            //? if <1.20 {
+            /*ScreenEvents.afterRender(this).register((screen, poseStack, mouseX, mouseY, tickDelta) -> this.drawComponentTooltip(new GuiGraphics(Minecraft.getInstance(), poseStack, Minecraft.getInstance().renderBuffers().bufferSource()), mouseX, mouseY, tickDelta));
+            *///?} elif <26.1 {
+            /*ScreenEvents.afterRender(this).register((ScreenEvents.AfterRender)(screen, drawContext, mouseX, mouseY, tickDelta) -> this.drawComponentTooltip(drawContext, mouseX, mouseY, tickDelta));
+            *///?} elif >=26.4 {
+            /*ScreenEvents.afterExtract(this).register((screen, drawContext) -> this.drawComponentTooltip(drawContext, drawContext.mouseX(), drawContext.mouseY(), drawContext.partialTicks()));
+            *///?} else {
+            ScreenEvents.afterExtract(this).register((ScreenEvents.AfterExtract)(screen, drawContext, mouseX, mouseY, tickDelta) -> this.drawComponentTooltip(drawContext, mouseX, mouseY, tickDelta));
+            //?}
+         }
       }
    }
 
@@ -164,6 +172,12 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
             }
          }
 
+         // Offer Escape to the UI tree (e.g. an open overlay) before the
+         // vanilla screen handling, which would close the whole screen.
+         if (input.isEscape() && this.uiAdapter.keyPressed(keyCode, scanCode, modifiers)) {
+            return true;
+         }
+
          if (super.keyPressed(keyCode, scanCode, modifiers)) {
             return true;
          } else if (input.isEscape() && this.shouldCloseOnEsc()) {
@@ -191,6 +205,12 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
                   return true;
                }
             }
+         }
+
+         // Offer Escape to the UI tree (e.g. an open overlay) before the
+         // vanilla screen handling, which would close the whole screen.
+         if (input.isEscape() && this.uiAdapter.keyPressed(input)) {
+            return true;
          }
 
          if (super.keyPressed(input)) {

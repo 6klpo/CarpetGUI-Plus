@@ -35,6 +35,21 @@ public final class SettingsWatcher {
     private SettingsWatcher() {
     }
 
+    /**
+     * Snapshot value for a rule. String (and other) values keep their case --
+     * they are case-sensitive. Only boolean/enum values are canonicalised to
+     * lower case, so comparisons of those ignore case without destroying
+     * string values.
+     */
+    private static String normalizeValue(Class<?> type, Object value) {
+        String v = String.valueOf(value);
+        if (type != null && (type == Boolean.class || type == Boolean.TYPE
+                || type.isEnum() || Enum.class.isAssignableFrom(type))) {
+            return v.toLowerCase(Locale.ROOT);
+        }
+        return v;
+    }
+
 
     public static Map<String, RuleValueSnapshot> takeSnapshot() {
         Map<String, Set<String>> defaultedRules = readAllDefaults();
@@ -46,7 +61,7 @@ public final class SettingsWatcher {
             Set<String> defaults = defaultedRules.getOrDefault(id, Set.of());
             for (ParsedRule<?> rule : mgr.getRules()) {
                 String key = id + ":" + rule.name;
-                String val = String.valueOf(rule.get()).toLowerCase(Locale.ROOT);
+                String val = normalizeValue(rule.type, rule.get());
                 boolean isDefault = defaults.contains(rule.name);
                 snap.put(key, new RuleValueSnapshot(val, isDefault));
             }
@@ -55,7 +70,7 @@ public final class SettingsWatcher {
             Set<String> defaults = defaultedRules.getOrDefault(id, Set.of());
             for (CarpetRule<?> rule : mgr.getCarpetRules()) {
                 String key = id + ":" + rule.name();
-                String val = String.valueOf(rule.value()).toLowerCase(Locale.ROOT);
+                String val = normalizeValue(rule.type(), rule.value());
                 boolean isDefault = defaults.contains(rule.name());
                 snap.put(key, new RuleValueSnapshot(val, isDefault));
             }
@@ -75,7 +90,7 @@ public final class SettingsWatcher {
         gameRules.availableRules().toList().forEach(
                 (rule) -> {
                     String key = "gamerule$" + rule.category() + ":" + rule.id();
-                    String val = gameRules.get(rule).toString().toLowerCase();
+                    String val = gameRules.get(rule).toString();
                     snap.put(key, new RuleValueSnapshot(val, false));
                 }
         );
@@ -87,12 +102,17 @@ public final class SettingsWatcher {
     private static Map<String, Set<String>> readAllDefaults() {
         Map<String, Set<String>> result = new HashMap<>();
         CarpetGUI.forEachCarpetManager(mgr -> {
-            Set<String> names = new HashSet<>();
-
-            forEachCarpetManager(settingsManager -> names.addAll(readDefaultSettingsFromConf(getCarpetDefaultsConfigFile(settingsManager))));
-            names.addAll(readDefaultSettingsFromOrgConf());
-
-            result.put(CarpetGUI.getManagerIdentifier(mgr), names);
+            // Only THIS manager's own .conf: mixing every manager's defaults
+            // into every manager marked same-named rules of other managers as
+            // "default" too.
+            String id = CarpetGUI.getManagerIdentifier(mgr);
+            Set<String> names = new HashSet<>(readDefaultSettingsFromConf(getCarpetDefaultsConfigFile(mgr)));
+            // carpet-org-addition keeps its defaults in its own config.json;
+            // attribute those only to its manager, not to everyone.
+            if (id != null && id.toLowerCase(Locale.ROOT).contains("org")) {
+                names.addAll(readDefaultSettingsFromOrgConf());
+            }
+            result.put(id, names);
         });
         return result;
     }
@@ -105,13 +125,13 @@ public final class SettingsWatcher {
             /*String id = CarpetGUI.getManagerIdentifier(mgr);
             for (ParsedRule<?> rule : mgr.getRules()) {
                 snap.put(id + ":" + rule.name,
-                        new RuleValueSnapshot(rule.defaultAsString.toLowerCase(), false));
+                        new RuleValueSnapshot(normalizeValue(rule.type, rule.defaultAsString), false));
             }
             *///?} else {
             String id = mgr.identifier();
             for (CarpetRule<?> rule : mgr.getCarpetRules()) {
                 snap.put(id + ":" + rule.name(),
-                        new RuleValueSnapshot(rule.defaultValue().toString().toLowerCase(), false));
+                        new RuleValueSnapshot(normalizeValue(rule.type(), rule.defaultValue()), false));
             }
             //?}
         });
@@ -128,7 +148,7 @@ public final class SettingsWatcher {
         gameRules.availableRules().toList().forEach(
                 (rule) -> {
                     String key = "gamerule$" + rule.category() + ":" + rule.id();
-                    snap.put(key, new RuleValueSnapshot(rule.defaultValue().toString().toLowerCase(Locale.ROOT), false));
+                    snap.put(key, new RuleValueSnapshot(rule.defaultValue().toString(), false));
                 }
         );
         //?}
@@ -138,16 +158,24 @@ public final class SettingsWatcher {
     public static void applyRule(String ruleKey, RuleValueSnapshot snapshot, CommandSourceStack source) {
         boolean silentOrg = ((CommandSourceStackAccessor) source).carpetGUI$getSilent();
         ((CommandSourceStackAccessor) source).carpetGUI$setSilent(true);
+        try {
         //? if <1.21.11 {
         /*int sep = ruleKey.indexOf(':');
         *///?} else {
         int sep = ruleKey.indexOf("]:")+1;//identify gamerules
         //?}
-        if (sep < 0) return;
+        if (sep < 0) {
+            CarpetGUI.LOGGER.warn("[RuleStack] Cannot apply malformed rule key '{}'", ruleKey);
+            return;
+        }
         String managerId;
         String gameruleId = ruleKey.substring(0, sep);
         if(gameruleId.isEmpty()){
             sep = ruleKey.indexOf(":");
+            if (sep < 0) {
+                CarpetGUI.LOGGER.warn("[RuleStack] Cannot apply malformed rule key '{}'", ruleKey);
+                return;
+            }
             managerId = ruleKey.substring(0, sep);
         }else {
             managerId = gameruleId;
@@ -159,7 +187,10 @@ public final class SettingsWatcher {
             /*GameRules gameRules = source.getServer().getGameRules();
             GameRules.Key<?> key = findRuleKey(ruleName, gameRules);
 
-            if (key == null) return;
+            if (key == null) {
+                CarpetGUI.LOGGER.warn("[RuleStack] Unknown gamerule '{}' (key '{}')", ruleName, ruleKey);
+                return;
+            }
 
             GameRules.Value<?> value = gameRules.getRule((GameRules.Key<?>) key);
 
@@ -179,25 +210,37 @@ public final class SettingsWatcher {
                         //?}
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                CarpetGUI.LOGGER.warn("[RuleStack] Failed to apply gamerule '{}' = '{}': {}", ruleKey, snapshot.value(), e.toString());
             }
             *///?} else {
             GameRules gameRules = getGamerules();
             GameRule<?> rule = findRule(ruleName, gameRules);
+            if (rule == null) {
+                CarpetGUI.LOGGER.warn("[RuleStack] Unknown gamerule '{}' (key '{}')", ruleName, ruleKey);
+                return;
+            }
             try{
                 if(rule.gameRuleType() == GameRuleType.BOOL){
                     gameRules.set((GameRule<Boolean>)rule, Boolean.parseBoolean(snapshot.value()), CarpetServer.minecraft_server);
                 }else if(rule.gameRuleType() == GameRuleType.INT){
                     gameRules.set((GameRule<Integer>)rule, Integer.parseInt(snapshot.value()), CarpetServer.minecraft_server);
                 }
-            }catch (Exception ignored){}
+            }catch (Exception e){
+                CarpetGUI.LOGGER.warn("[RuleStack] Failed to apply gamerule '{}' = '{}': {}", ruleKey, snapshot.value(), e.toString());
+            }
             //?}
         } else {
+            boolean[] managerMatched = {false};
             CarpetGUI.forEachCarpetManager(mgr -> {
                 //? if <1.19 {
                 /*if (!CarpetGUI.getManagerIdentifier(mgr).equals(managerId)) return;
+                managerMatched[0] = true;
                 ParsedRule<?> rule = mgr.getRule(ruleName);
-                if (rule == null) return;
+                if (rule == null) {
+                    CarpetGUI.LOGGER.warn("[RuleStack] Unknown rule '{}' in manager '{}'", ruleName, managerId);
+                    return;
+                }
                 try {
                     if (snapshot.isDefault()) {
                         ((SettingsManagerAccessor) mgr).carpetGUI$setDefault(source, rule, snapshot.value());
@@ -205,12 +248,17 @@ public final class SettingsWatcher {
                         ((SettingsManagerAccessor) mgr).carpetGUI$removeDefault(source, rule);
                     }
                     ((SettingsManagerAccessor) mgr).carpetGUI$setRule(source, rule, snapshot.value());
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    CarpetGUI.LOGGER.warn("[RuleStack] Failed to apply rule '{}' = '{}': {}", ruleKey, snapshot.value(), e.toString());
                 }
                 *///?} else {
                 if (!mgr.identifier().equals(managerId)) return;
+                managerMatched[0] = true;
                 CarpetRule<?> rule = mgr.getCarpetRule(ruleName);
-                if (rule == null) return;
+                if (rule == null) {
+                    CarpetGUI.LOGGER.warn("[RuleStack] Unknown rule '{}' in manager '{}'", ruleName, managerId);
+                    return;
+                }
                 try {
                     if (snapshot.isDefault()) {
                         ((SettingsManagerAccessor) mgr).carpetGUI$setDefault(source, rule, snapshot.value());
@@ -218,12 +266,20 @@ public final class SettingsWatcher {
                         ((SettingsManagerAccessor) mgr).carpetGUI$removeDefault(source, rule);
                     }
                     ((SettingsManagerAccessor) mgr).carpetGUI$setRule(source, rule, snapshot.value());
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    CarpetGUI.LOGGER.warn("[RuleStack] Failed to apply rule '{}' = '{}': {}", ruleKey, snapshot.value(), e.toString());
                 }
                 //?}
             });
+            if (!managerMatched[0]) {
+                CarpetGUI.LOGGER.warn("[RuleStack] No carpet manager '{}' for rule key '{}'", managerId, ruleKey);
+            }
         }
-        ((CommandSourceStackAccessor) source).carpetGUI$setSilent(silentOrg);
+        } finally {
+            // Always restore the caller's silent flag, including on the
+            // early returns above and on unexpected exceptions.
+            ((CommandSourceStackAccessor) source).carpetGUI$setSilent(silentOrg);
+        }
     }
 
     //? if <1.21.11 {

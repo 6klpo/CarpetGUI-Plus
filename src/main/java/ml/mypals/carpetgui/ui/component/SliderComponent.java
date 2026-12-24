@@ -28,12 +28,12 @@ public class SliderComponent extends BaseUIComponent {
    }
 
    public SliderComponent onChanged(IntConsumer onChanged) {
-      this.onChanged = onChanged;
+      this.onChanged = onChanged == null ? (v) -> {} : onChanged;
       return this;
    }
 
    public SliderComponent onReleased(Runnable onReleased) {
-      this.onReleased = onReleased;
+      this.onReleased = onReleased == null ? () -> {} : onReleased;
       return this;
    }
 
@@ -89,6 +89,9 @@ public class SliderComponent extends BaseUIComponent {
    }
 
    public boolean carpetGUI$onMouseDown(MouseButtonEvent click, boolean doubled) {
+      if (click.button() != 0) {
+         return super.carpetGUI$onMouseDown(click, doubled);
+      }
       super.carpetGUI$onMouseDown(click, doubled);
       this.dragging = true;
       this.setFromMouse(click.x());
@@ -97,7 +100,7 @@ public class SliderComponent extends BaseUIComponent {
 
    public boolean carpetGUI$onMouseDrag(MouseButtonEvent click, double deltaX, double deltaY) {
       super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
-      if (this.dragging) {
+      if (this.dragging && click.button() == 0) {
          this.setFromMouse(click.x());
       }
 

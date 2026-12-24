@@ -5,8 +5,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -48,6 +50,12 @@ public class FakePlayerManager {
     private final MinecraftServer server;
     private final Path saveFile;
     private final Map<String, FakePlayerRecord> records = new LinkedHashMap<>();
+    /**
+     * Set when the save file existed but could not be loaded AND could not be
+     * backed up: saving is then blocked so the original file is never
+     * overwritten (and lost) by an empty record list.
+     */
+    private boolean saveBlockedByCorruptFile = false;
 
     public FakePlayerManager(MinecraftServer server) {
         this.server = server;
@@ -75,12 +83,23 @@ public class FakePlayerManager {
     }
 
     /**
-     * Singleplayer owner always may manage bots (the integrated server is
-     * theirs); on a real server OP level 2+ is required.
+     * Only the singleplayer owner may manage bots on an integrated server:
+     * LAN guests share that server but are not its owner, so being
+     * singleplayer alone must not grant access. On a real server OP level
+     * 2+ is required.
      */
     public boolean isAllowed(ServerPlayer requester) {
         if (server.isSingleplayer()) {
-            return true;
+            // MinecraftServer.isSingleplayerOwner is declared on
+            // MinecraftServer itself (IntegratedServer compares against the
+            // host profile, DedicatedServer returns false). Its parameter
+            // changed from GameProfile to NameAndId in 1.21.9.
+            //? if >=1.21.9 {
+            return server.isSingleplayerOwner(new net.minecraft.server.players.NameAndId(
+                    requester.getUUID(), requester.getName().getString()));
+            //?} else {
+            /*return server.isSingleplayerOwner(requester.getGameProfile());
+            *///?}
         }
         CommandSourceStack source = requester.createCommandSourceStack();
         //? if >=1.21.11 {
@@ -222,6 +241,9 @@ public class FakePlayerManager {
     }
 
     public String kill(String name) {
+        if (!isValidName(name)) {
+            return "gui.bots.notice.invalid_name";
+        }
         ServerPlayer bot = findOnlineBot(name);
         if (bot == null) {
             return "gui.bots.notice.not_online";
@@ -235,6 +257,9 @@ public class FakePlayerManager {
     }
 
     public String deleteRecord(String name) {
+        if (!isValidName(name)) {
+            return "gui.bots.notice.invalid_name";
+        }
         if (findOnlineBot(name) != null) {
             return "gui.bots.notice.online_cannot_delete";
         }
@@ -265,6 +290,10 @@ public class FakePlayerManager {
     // ------------------------------------------------------------- inventory
 
     public FakePlayerInventoryPayload inventoryPayload(ServerPlayer requester, String name, String noticeKey) {
+        if (!isValidName(name)) {
+            return new FakePlayerInventoryPayload(name == null ? "" : name, false, List.of(),
+                    snapshot(requester, false), "gui.bots.notice.invalid_name");
+        }
         ServerPlayer bot = findOnlineBot(name);
         List<FakePlayerInventoryPayload.SlotInfo> botSlots = bot != null
                 ? snapshot(bot, true) : List.of();
@@ -329,6 +358,9 @@ public class FakePlayerManager {
      * destination can never duplicate or eat items.
      */
     public String transfer(ServerPlayer requester, String name, boolean fromBot, int slot, boolean half) {
+        if (!isValidName(name)) {
+            return "gui.bots.notice.invalid_name";
+        }
         ServerPlayer bot = findOnlineBot(name);
         if (bot == null) {
             return "gui.bots.notice.not_online";
@@ -345,9 +377,12 @@ public class FakePlayerManager {
             }
             int amount = half ? (source.getCount() + 1) / 2 : source.getCount();
 
-            if (!fromBot && amount == source.getCount()) {
-                // Giving an equippable item to the bot equips it when the
-                // matching equipment slot is free (armor / shield offhand).
+            if (!fromBot && !half && amount == source.getCount()) {
+                // Giving a whole stack of an equippable item to the bot
+                // equips it when the matching equipment slot is free
+                // (armor / shield offhand). A right-click "half" of a
+                // 1-item stack is also amount == count, but must go to the
+                // bot's inventory like any other half transfer, not equip.
                 EquipmentSlot equipment = bot.getEquipmentSlotForItem(source);
                 if (equipment != EquipmentSlot.MAINHAND
                         && bot.getItemBySlot(equipment).isEmpty()) {
@@ -449,33 +484,86 @@ public class FakePlayerManager {
         try {
             JsonObject root = JsonParser.parseString(Files.readString(saveFile)).getAsJsonObject();
             JsonArray arr = root.getAsJsonArray("bots");
-            if (arr != null) {
-                for (JsonElement element : arr) {
-                    try {
-                        FakePlayerRecord record = FakePlayerRecord.fromJson(element.getAsJsonObject());
-                        if (isValidName(record.name)) {
-                            records.put(record.name, record);
-                        }
-                    } catch (Exception ignored) {
-                        // Skip one corrupt entry instead of losing the whole list.
+            if (arr == null) {
+                // Valid JSON but not our format: treat as corrupt instead of
+                // silently starting empty and overwriting it on next save.
+                throw new IllegalStateException("missing \"bots\" array");
+            }
+            for (JsonElement element : arr) {
+                try {
+                    FakePlayerRecord record = FakePlayerRecord.fromJson(element.getAsJsonObject());
+                    if (isValidName(record.name)) {
+                        records.put(record.name, record);
                     }
+                } catch (Exception ignored) {
+                    // Skip one corrupt entry instead of losing the whole list.
                 }
             }
         } catch (Exception e) {
             CarpetGUI.LOGGER.error("[FakePlayers] Load failed: {}", e.getMessage());
+            records.clear();
+            // Only reset to an empty list once the corrupt original is safely
+            // backed up; if the backup fails, block saving entirely so the
+            // original file is never overwritten and lost.
+            if (!backupCorruptFile()) {
+                saveBlockedByCorruptFile = true;
+                CarpetGUI.LOGGER.error("[FakePlayers] Could not back up corrupt {}; "
+                        + "saving is disabled to preserve the original file", saveFile);
+            }
+        }
+    }
+
+    /** Copies the (corrupt) save file aside; returns true when a copy exists. */
+    private boolean backupCorruptFile() {
+        try {
+            if (!Files.exists(saveFile)) {
+                return true;
+            }
+            String base = saveFile.getFileName() + ".corrupt-" + System.currentTimeMillis() + ".bak";
+            Path backup = saveFile.resolveSibling(base);
+            for (int i = 1; Files.exists(backup); i++) {
+                backup = saveFile.resolveSibling(base + "." + i);
+            }
+            Files.copy(saveFile, backup);
+            CarpetGUI.LOGGER.warn("[FakePlayers] Corrupt save file backed up to {}", backup);
+            return true;
+        } catch (Exception e) {
+            CarpetGUI.LOGGER.error("[FakePlayers] Backup of corrupt save file failed: {}", e.getMessage());
+            return false;
         }
     }
 
     private void save() {
+        if (saveBlockedByCorruptFile) {
+            // Retry the backup; only resume saving once the original is safe.
+            if (!backupCorruptFile()) {
+                CarpetGUI.LOGGER.error("[FakePlayers] Save skipped: corrupt {} still not backed up", saveFile);
+                return;
+            }
+            saveBlockedByCorruptFile = false;
+        }
+        Path tmp = saveFile.resolveSibling(saveFile.getFileName() + ".tmp");
         try {
             Files.createDirectories(saveFile.getParent());
             JsonObject root = new JsonObject();
             JsonArray arr = new JsonArray();
             records.values().forEach(record -> arr.add(record.toJson()));
             root.add("bots", arr);
-            Files.writeString(saveFile, new GsonBuilder().setPrettyPrinting().create().toJson(root));
+            // Write to a sibling temp file, then move over the real one, so a
+            // crash mid-write can never leave a truncated save file behind.
+            Files.writeString(tmp, new GsonBuilder().setPrettyPrinting().create().toJson(root));
+            try {
+                Files.move(tmp, saveFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, saveFile, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (Exception e) {
             CarpetGUI.LOGGER.error("[FakePlayers] Save failed: {}", e.getMessage());
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (Exception ignored) {
+                // Leftover .tmp is harmless; it is overwritten by the next save.
+            }
         }
     }
 }

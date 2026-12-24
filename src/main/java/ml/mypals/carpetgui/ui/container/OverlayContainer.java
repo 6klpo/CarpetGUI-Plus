@@ -47,16 +47,21 @@ public class OverlayContainer<C extends UIComponent> extends BaseParentUICompone
    }
 
    public void layout(Size space) {
+      if (this.child == null) {
+         return;
+      }
       this.child.carpetGUI$inflate(this.calculateChildSpace(space));
       this.child.carpetGUI$mount(this, this.childMountX(), this.childMountY());
    }
 
    protected int determineHorizontalContentSize(Sizing sizing) {
-      return this.child.carpetGUI$fullSize().width() + ((Insets)this.padding.get()).horizontal();
+      int childWidth = this.child == null ? 0 : this.child.carpetGUI$fullSize().width();
+      return Math.max(0, childWidth + ((Insets)this.padding.get()).horizontal());
    }
 
    protected int determineVerticalContentSize(Sizing sizing) {
-      return this.child.carpetGUI$fullSize().height() + ((Insets)this.padding.get()).vertical();
+      int childHeight = this.child == null ? 0 : this.child.carpetGUI$fullSize().height();
+      return Math.max(0, childHeight + ((Insets)this.padding.get()).vertical());
    }
 
    public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
@@ -69,7 +74,15 @@ public class OverlayContainer<C extends UIComponent> extends BaseParentUICompone
 
    public void carpetGUI$mount(ParentUIComponent parent, int x, int y) {
       super.carpetGUI$mount(parent, x, y);
-      this.exitSubscription = this.carpetGUI$root().carpetGUI$keyPress().subscribe((KeyPress)(input) -> {
+      // Layout inflation remounts children repeatedly; cancel the previous
+      // subscription first or Escape handlers accumulate on the root.
+      if (this.exitSubscription != null) {
+         this.exitSubscription.cancel();
+         this.exitSubscription = null;
+      }
+      ParentUIComponent root = this.carpetGUI$root();
+      // carpetGUI$root() is null when the overlay itself is the root.
+      this.exitSubscription = (root != null ? root : this).carpetGUI$keyPress().subscribe((KeyPress)(input) -> {
          if (input.isEscape()) {
             this.carpetGUI$remove();
             return true;
@@ -83,11 +96,19 @@ public class OverlayContainer<C extends UIComponent> extends BaseParentUICompone
       super.carpetGUI$dismount(reason);
       if (this.exitSubscription != null) {
          this.exitSubscription.cancel();
+         this.exitSubscription = null;
       }
    }
 
    public boolean carpetGUI$onMouseDown(MouseButtonEvent click, boolean doubled) {
-      boolean handled = super.carpetGUI$onMouseDown(click, doubled) || this.child.carpetGUI$isInBoundingBox(click.x(), click.y());
+      // click coordinates are relative to this overlay; the child's bounding
+      // box is in absolute coordinates. Comparing them directly closed the
+      // overlay for clicks inside the panel whenever the overlay was not
+      // mounted at (0, 0).
+      double absX = (double)this.x + click.x();
+      double absY = (double)this.y + click.y();
+      boolean insideChild = this.child != null && this.child.carpetGUI$isInBoundingBox(absX, absY);
+      boolean handled = super.carpetGUI$onMouseDown(click, doubled) || insideChild;
       if (!handled && this.closeOnClick) {
          this.carpetGUI$remove();
          return true;

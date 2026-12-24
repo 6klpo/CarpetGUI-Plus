@@ -160,5 +160,13 @@
   "gui.bots.notice.invalid_slot": "Invalid slot",
   "gui.bots.notice.destination_full": "The other inventory has no room",
   "gui.bots.notice.partially_moved": "Not enough room, only part of the stack was moved",
-  "gui.bots.notice.transfer_failed": "Transfer failed, see log"
+  "gui.bots.notice.transfer_failed": "Transfer failed, see log",
+  "gui.rulegroups.invalid_name": "Invalid group name: no path separators, .. or <>:\"/\\|?* characters",
+  "gui.rulegroups.save_failed": "Failed to save rule group, see log",
+  "gui.rulegroups.execute_sent": "Sent %s command(s); if the server rejects any, see chat",
+  "gui.rulegroups.confirm_custom.title": "Run non-rule commands?",
+  "gui.rulegroups.confirm_custom.body": "This group contains %s command(s) that are not plain rule settings:",
+  "gui.rulegroups.confirm_custom.execute": "Run anyway",
+  "gui.tip.remove_default": "(Remove default) ",
+  "gui.tip.command_sent": "Sent: %s (server rejection shows in chat)"
 }

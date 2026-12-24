@@ -40,21 +40,33 @@ public class FakePlayerRecord {
     }
 
     public static FakePlayerRecord fromJson(JsonObject obj) {
-        FakePlayerRecord record = new FakePlayerRecord(obj.get("name").getAsString());
+        // A missing / non-string name makes the whole entry corrupt; the
+        // caller skips such entries. Other fields fall back to defaults
+        // instead of discarding an otherwise usable record.
+        String name = getString(obj, "name", null);
+        if (name == null) {
+            throw new IllegalArgumentException("fake player record without a name");
+        }
+        FakePlayerRecord record = new FakePlayerRecord(name);
         record.x = getDouble(obj, "x");
         record.y = getDouble(obj, "y");
         record.z = getDouble(obj, "z");
-        if (obj.has("dimension")) {
-            record.dimension = obj.get("dimension").getAsString();
-        }
+        record.dimension = getString(obj, "dimension", record.dimension);
         record.yaw = (float) getDouble(obj, "yaw");
         record.pitch = (float) getDouble(obj, "pitch");
-        if (obj.has("gameMode")) {
-            record.gameMode = obj.get("gameMode").getAsString();
-        }
+        record.gameMode = getString(obj, "gameMode", record.gameMode);
         record.lastJoin = getLong(obj, "lastJoin");
         record.lastLeave = getLong(obj, "lastLeave");
         return record;
+    }
+
+    private static String getString(JsonObject obj, String key, String fallback) {
+        try {
+            return obj.has(key) && obj.get(key).isJsonPrimitive()
+                    ? obj.get(key).getAsString() : fallback;
+        } catch (Exception e) {
+            return fallback;
+        }
     }
 
     private static double getDouble(JsonObject obj, String key) {

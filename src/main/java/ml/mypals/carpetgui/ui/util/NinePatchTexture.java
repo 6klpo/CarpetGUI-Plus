@@ -59,13 +59,16 @@ public class NinePatchTexture {
    }
 
    public void draw(OwoUIGraphics context, int x, int y, int width, int height, Color color) {
+      if (width <= 0 || height <= 0 || color == null) {
+         return;
+      }
       int rightEdge = this.cornerPatchSize().width() + this.centerPatchSize().width();
       int bottomEdge = this.cornerPatchSize().height() + this.centerPatchSize().height();
       context.blitTexture(this.texture, x, y, (float)this.u, (float)this.v, this.cornerPatchSize().width(), this.cornerPatchSize().height(), this.cornerPatchSize().width(), this.cornerPatchSize().height(), this.textureSize.width(), this.textureSize.height(), color.argb());
       context.blitTexture(this.texture, x + width - this.cornerPatchSize().width(), y, (float)(this.u + rightEdge), (float)this.v, this.cornerPatchSize().width(), this.cornerPatchSize().height(), this.cornerPatchSize().width(), this.cornerPatchSize().height(), this.textureSize.width(), this.textureSize.height(), color.argb());
       context.blitTexture(this.texture, x, y + height - this.cornerPatchSize().height(), (float)this.u, (float)(this.v + bottomEdge), this.cornerPatchSize().width(), this.cornerPatchSize().height(), this.cornerPatchSize().width(), this.cornerPatchSize().height(), this.textureSize.width(), this.textureSize.height(), color.argb());
       context.blitTexture(this.texture, x + width - this.cornerPatchSize().width(), y + height - this.cornerPatchSize().height(), (float)(this.u + rightEdge), (float)(this.v + bottomEdge), this.cornerPatchSize().width(), this.cornerPatchSize().height(), this.cornerPatchSize().width(), this.cornerPatchSize().height(), this.textureSize.width(), this.textureSize.height(), color.argb());
-      if (this.repeat) {
+      if (this.repeat && this.centerPatchSize().width() > 0 && this.centerPatchSize().height() > 0) {
          this.drawRepeated(context, x, y, width, height, color);
       } else {
          this.drawStretched(context, x, y, width, height, color);

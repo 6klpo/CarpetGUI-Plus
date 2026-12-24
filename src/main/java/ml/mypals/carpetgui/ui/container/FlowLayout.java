@@ -42,11 +42,11 @@ public class FlowLayout extends BaseParentUIComponent {
    }
 
    protected int determineHorizontalContentSize(Sizing sizing) {
-      return this.contentSize.width() + ((Insets)this.padding.get()).horizontal();
+      return Math.max(0, this.contentSize.width() + ((Insets)this.padding.get()).horizontal());
    }
 
    protected int determineVerticalContentSize(Sizing sizing) {
-      return this.contentSize.height() + ((Insets)this.padding.get()).vertical();
+      return Math.max(0, this.contentSize.height() + ((Insets)this.padding.get()).vertical());
    }
 
    public void layout(Size space) {
@@ -57,25 +57,45 @@ public class FlowLayout extends BaseParentUIComponent {
    }
 
    public FlowLayout child(UIComponent child) {
+      if (child == null) {
+         return this;
+      }
       this.children.add(child);
       this.updateLayout();
       return this;
    }
 
    public FlowLayout children(Collection<? extends UIComponent> children) {
-      this.children.addAll(children);
+      if (children != null) {
+         for (UIComponent child : children) {
+            if (child != null) {
+               this.children.add(child);
+            }
+         }
+      }
       this.updateLayout();
       return this;
    }
 
    public FlowLayout child(int index, UIComponent child) {
-      this.children.add(index, child);
+      if (child == null) {
+         return this;
+      }
+      this.children.add(Math.max(0, Math.min(index, this.children.size())), child);
       this.updateLayout();
       return this;
    }
 
    public FlowLayout children(int index, Collection<? extends UIComponent> children) {
-      this.children.addAll(index, children);
+      if (children != null) {
+         ArrayList<UIComponent> toAdd = new ArrayList<>();
+         for (UIComponent child : children) {
+            if (child != null) {
+               toAdd.add(child);
+            }
+         }
+         this.children.addAll(Math.max(0, Math.min(index, this.children.size())), toAdd);
+      }
       this.updateLayout();
       return this;
    }
@@ -90,8 +110,10 @@ public class FlowLayout extends BaseParentUIComponent {
    }
 
    public FlowLayout clearChildren() {
-      for(UIComponent child : this.children) {
-         child.carpetGUI$dismount(UIComponent.DismountReason.REMOVED);
+      for(UIComponent child : new ArrayList<>(this.children)) {
+         if (child != null) {
+            child.carpetGUI$dismount(UIComponent.DismountReason.REMOVED);
+         }
       }
 
       this.children.clear();
@@ -105,18 +127,26 @@ public class FlowLayout extends BaseParentUIComponent {
 
    /** Replaces all children and recalculates the layout once instead of once per mutation. */
    public FlowLayout replaceChildren(Collection<? extends UIComponent> newChildren) {
-      for(UIComponent child : this.children) {
-         child.carpetGUI$dismount(UIComponent.DismountReason.REMOVED);
+      for(UIComponent child : new ArrayList<>(this.children)) {
+         if (child != null) {
+            child.carpetGUI$dismount(UIComponent.DismountReason.REMOVED);
+         }
       }
 
       this.children.clear();
-      this.children.addAll(newChildren);
+      if (newChildren != null) {
+         for (UIComponent child : newChildren) {
+            if (child != null) {
+               this.children.add(child);
+            }
+         }
+      }
       this.updateLayout();
       return this;
    }
 
    public FlowLayout gap(int gap) {
-      this.gap.set(gap);
+      this.gap.set(Math.max(0, gap));
       return this;
    }
 
@@ -167,6 +197,14 @@ public class FlowLayout extends BaseParentUIComponent {
    public @Nullable UIComponent childAt(int x, int y) {
       if (this.cullingViewport == null) {
          return super.childAt(x, y);
+      }
+      // Culled layouts keep a margin of unculled children for smooth
+      // scrolling; those outside the viewport are not visible and must not
+      // be hit-tested (hover, cursor, click focus).
+      PositionedRectangle viewport = this.cullingViewport;
+      if (x < viewport.carpetGUI$x() || x >= viewport.carpetGUI$x() + viewport.carpetGUI$width()
+            || y < viewport.carpetGUI$y() || y >= viewport.carpetGUI$y() + viewport.carpetGUI$height()) {
+         return null;
       }
 
       for(int i = this.unculledChildren.size() - 1; i >= 0; --i) {
@@ -235,7 +273,7 @@ public class FlowLayout extends BaseParentUIComponent {
          ArrayList<UIComponent> layout = new ArrayList();
          Insets padding = (Insets)container.padding.get();
          Size childSpace = container.calculateChildSpace(container.space);
-         container.children.forEach((child) -> child.carpetGUI$inflate(childSpace));
+         new ArrayList<>(container.children).forEach((child) -> { if (child != null) child.carpetGUI$inflate(childSpace); });
          Objects.requireNonNull(container);
          MountingHelper mountState = MountingHelper.mountEarly((x$0, x$1) -> container.mountChild(x$0, x$1), container.children, (child) -> {
             layout.add(child);
@@ -246,8 +284,10 @@ public class FlowLayout extends BaseParentUIComponent {
                layoutHeight.setValue(childSize.height());
             }
          });
-         layoutWidth.subtract(container.gap());
-         container.contentSize = Size.of(layoutWidth.intValue(), layoutHeight.intValue());
+         if (!layout.isEmpty()) {
+            layoutWidth.subtract(container.gap());
+         }
+         container.contentSize = Size.of(Math.max(0, layoutWidth.intValue()), Math.max(0, layoutHeight.intValue()));
          container.applySizing();
          if (container.verticalAlignment() != VerticalAlignment.TOP) {
             for(UIComponent component : layout) {
@@ -274,7 +314,7 @@ public class FlowLayout extends BaseParentUIComponent {
          ArrayList<UIComponent> layout = new ArrayList();
          Insets padding = (Insets)container.padding.get();
          Size childSpace = container.calculateChildSpace(container.space);
-         container.children.forEach((child) -> child.carpetGUI$inflate(childSpace));
+         new ArrayList<>(container.children).forEach((child) -> { if (child != null) child.carpetGUI$inflate(childSpace); });
          Objects.requireNonNull(container);
          MountingHelper mountState = MountingHelper.mountEarly((x$0, x$1) -> container.mountChild(x$0, x$1), container.children, (child) -> {
             layout.add(child);
@@ -285,8 +325,10 @@ public class FlowLayout extends BaseParentUIComponent {
                layoutWidth.setValue(childSize.width());
             }
          });
-         layoutHeight.subtract(container.gap());
-         container.contentSize = Size.of(layoutWidth.intValue(), layoutHeight.intValue());
+         if (!layout.isEmpty()) {
+            layoutHeight.subtract(container.gap());
+         }
+         container.contentSize = Size.of(Math.max(0, layoutWidth.intValue()), Math.max(0, layoutHeight.intValue()));
          container.applySizing();
          if (container.horizontalAlignment() != HorizontalAlignment.LEFT) {
             for(UIComponent component : layout) {
@@ -321,7 +363,10 @@ public class FlowLayout extends BaseParentUIComponent {
 
       public static MountingHelper mountEarly(ComponentSink sink, List<UIComponent> children, java.util.function.Consumer<UIComponent> layoutFunc) {
          ArrayList<UIComponent> lateChildren = new ArrayList<>();
-         for(UIComponent child : children) {
+         for(UIComponent child : new ArrayList<>(children)) {
+            if (child == null) {
+               continue;
+            }
             if (!((ml.mypals.carpetgui.ui.core.Positioning)child.carpetGUI$positioning().get()).isRelative()) {
                sink.accept(child, layoutFunc);
             } else {
@@ -332,7 +377,7 @@ public class FlowLayout extends BaseParentUIComponent {
       }
 
       public void mountLate() {
-         for(UIComponent child : this.lateChildren) {
+         for(UIComponent child : new ArrayList<>(this.lateChildren)) {
             this.sink.accept(child, (component) -> {
                throw new IllegalStateException("A layout-positioned child was mounted late");
             });

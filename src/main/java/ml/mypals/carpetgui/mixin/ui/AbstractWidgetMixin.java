@@ -205,7 +205,12 @@ public abstract class AbstractWidgetMixin implements UIComponentStub, GuiEventLi
    }
 
    public boolean carpetGUI$canFocus(UIComponent.FocusSource source) {
-      return true;
+      // Inactive or hidden widgets must not become Tab stops.
+      //? if >=26.4 {
+      /*return this.active && ((AbstractWidget)(Object)this).isVisible();
+      *///?} else {
+      return this.active && ((AbstractWidget)(Object)this).visible;
+      //?}
    }
 
    public void carpetGUI$onFocusGained(UIComponent.FocusSource source) {

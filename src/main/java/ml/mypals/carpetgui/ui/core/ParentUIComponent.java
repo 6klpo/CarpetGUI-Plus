@@ -89,8 +89,11 @@ public interface ParentUIComponent extends UIComponent {
                   --i;
                }
 
-               current.drawTooltip(context, mouseX, mouseY, partialTicks, delta);
-               context.pop();
+               try {
+                  current.drawTooltip(context, mouseX, mouseY, partialTicks, delta);
+               } finally {
+                  context.pop();
+               }
                break;
             }
          }
@@ -99,11 +102,20 @@ public interface ParentUIComponent extends UIComponent {
    }
 
    default boolean carpetGUI$onMouseDown(MouseButtonEvent click, boolean doubled) {
-      ListIterator<UIComponent> iter = this.children().listIterator(this.children().size());
+      double absX = (double)this.carpetGUI$x() + click.x();
+      double absY = (double)this.carpetGUI$y() + click.y();
+      // Children clipped by this container (allowOverflow == false) must not
+      // receive clicks outside the visible area, e.g. rows scrolled out of a
+      // ScrollContainer.
+      if (!this.allowOverflow() && !this.carpetGUI$isInBoundingBox(absX, absY)) {
+         return false;
+      }
+      List<UIComponent> snapshot = new ArrayList<>(this.children());
+      ListIterator<UIComponent> iter = snapshot.listIterator(snapshot.size());
 
       while(iter.hasPrevious()) {
          UIComponent child = (UIComponent)iter.previous();
-         if (child.carpetGUI$isInBoundingBox((double)this.carpetGUI$x() + click.x(), (double)this.carpetGUI$y() + click.y()) && child.carpetGUI$onMouseDown(new MouseButtonEvent((double)this.carpetGUI$x() + click.x() - (double)child.carpetGUI$x(), (double)this.carpetGUI$y() + click.y() - (double)child.carpetGUI$y(), click.buttonInfo()), doubled)) {
+         if (child != null && child.carpetGUI$isInBoundingBox(absX, absY) && child.carpetGUI$onMouseDown(new MouseButtonEvent(absX - (double)child.carpetGUI$x(), absY - (double)child.carpetGUI$y(), click.buttonInfo()), doubled)) {
             return true;
          }
       }
@@ -111,12 +123,52 @@ public interface ParentUIComponent extends UIComponent {
       return false;
    }
 
+   default boolean carpetGUI$onMouseUp(MouseButtonEvent click) {
+      double absX = (double)this.carpetGUI$x() + click.x();
+      double absY = (double)this.carpetGUI$y() + click.y();
+      if (!this.allowOverflow() && !this.carpetGUI$isInBoundingBox(absX, absY)) {
+         return false;
+      }
+      List<UIComponent> snapshot = new ArrayList<>(this.children());
+      ListIterator<UIComponent> iter = snapshot.listIterator(snapshot.size());
+      while(iter.hasPrevious()) {
+         UIComponent child = (UIComponent)iter.previous();
+         if (child != null && child.carpetGUI$isInBoundingBox(absX, absY) && child.carpetGUI$onMouseUp(new MouseButtonEvent(absX - (double)child.carpetGUI$x(), absY - (double)child.carpetGUI$y(), click.buttonInfo()))) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   default boolean carpetGUI$onMouseDrag(MouseButtonEvent click, double deltaX, double deltaY) {
+      double absX = (double)this.carpetGUI$x() + click.x();
+      double absY = (double)this.carpetGUI$y() + click.y();
+      if (!this.allowOverflow() && !this.carpetGUI$isInBoundingBox(absX, absY)) {
+         return false;
+      }
+      List<UIComponent> snapshot = new ArrayList<>(this.children());
+      ListIterator<UIComponent> iter = snapshot.listIterator(snapshot.size());
+      while(iter.hasPrevious()) {
+         UIComponent child = (UIComponent)iter.previous();
+         if (child != null && child.carpetGUI$isInBoundingBox(absX, absY) && child.carpetGUI$onMouseDrag(new MouseButtonEvent(absX - (double)child.carpetGUI$x(), absY - (double)child.carpetGUI$y(), click.buttonInfo()), deltaX, deltaY)) {
+            return true;
+         }
+      }
+      return false;
+   }
+
    default boolean carpetGUI$onMouseScroll(double mouseX, double mouseY, double amount) {
-      ListIterator<UIComponent> iter = this.children().listIterator(this.children().size());
+      double absX = (double)this.carpetGUI$x() + mouseX;
+      double absY = (double)this.carpetGUI$y() + mouseY;
+      if (!this.allowOverflow() && !this.carpetGUI$isInBoundingBox(absX, absY)) {
+         return false;
+      }
+      List<UIComponent> snapshot = new ArrayList<>(this.children());
+      ListIterator<UIComponent> iter = snapshot.listIterator(snapshot.size());
 
       while(iter.hasPrevious()) {
          UIComponent child = (UIComponent)iter.previous();
-         if (child.carpetGUI$isInBoundingBox((double)this.carpetGUI$x() + mouseX, (double)this.carpetGUI$y() + mouseY) && child.carpetGUI$onMouseScroll((double)this.carpetGUI$x() + mouseX - (double)child.carpetGUI$x(), (double)this.carpetGUI$y() + mouseY - (double)child.carpetGUI$y(), amount)) {
+         if (child != null && child.carpetGUI$isInBoundingBox(absX, absY) && child.carpetGUI$onMouseScroll(absX - (double)child.carpetGUI$x(), absY - (double)child.carpetGUI$y(), amount)) {
             return true;
          }
       }
@@ -125,8 +177,10 @@ public interface ParentUIComponent extends UIComponent {
    }
 
    default void carpetGUI$update(float delta, int mouseX, int mouseY) {
-      for(int i = 0; i < this.children().size(); ++i) {
-         ((UIComponent)this.children().get(i)).carpetGUI$update(delta, mouseX, mouseY);
+      for(UIComponent child : new ArrayList<>(this.children())) {
+         if (child != null) {
+            child.carpetGUI$update(delta, mouseX, mouseY);
+         }
       }
 
    }
@@ -139,7 +193,8 @@ public interface ParentUIComponent extends UIComponent {
    }
 
    default <T extends UIComponent> T childById(@NotNull Class<T> expectedClass, @NotNull String id) {
-      ListIterator<UIComponent> iter = this.children().listIterator(this.children().size());
+      List<UIComponent> snapshot = new ArrayList<>(this.children());
+      ListIterator<UIComponent> iter = snapshot.listIterator(snapshot.size());
 
       while(iter.hasPrevious()) {
          UIComponent child = (UIComponent)iter.previous();
@@ -163,11 +218,15 @@ public interface ParentUIComponent extends UIComponent {
    }
 
    default @Nullable UIComponent childAt(int x, int y) {
-      ListIterator<UIComponent> iter = this.children().listIterator(this.children().size());
+      if (!this.allowOverflow() && !this.carpetGUI$isInBoundingBox((double)x, (double)y)) {
+         return null;
+      }
+      List<UIComponent> snapshot = new ArrayList<>(this.children());
+      ListIterator<UIComponent> iter = snapshot.listIterator(snapshot.size());
 
       while(iter.hasPrevious()) {
          UIComponent child = (UIComponent)iter.previous();
-         if (child.carpetGUI$isInBoundingBox((double)x, (double)y)) {
+         if (child != null && child.carpetGUI$isInBoundingBox((double)x, (double)y)) {
             if (child instanceof ParentUIComponent parent) {
                 return parent.childAt(x, y);
             }
@@ -187,10 +246,10 @@ public interface ParentUIComponent extends UIComponent {
    default void forEachDescendant(Consumer<UIComponent> action) {
       action.accept(this);
 
-      for(UIComponent child : this.children()) {
+      for(UIComponent child : new ArrayList<>(this.children())) {
          if (child instanceof ParentUIComponent parent) {
             parent.forEachDescendant(action);
-         } else {
+         } else if (child != null) {
             action.accept(child);
          }
       }
@@ -200,8 +259,8 @@ public interface ParentUIComponent extends UIComponent {
    default void forEachDescendantWhere(Consumer<UIComponent> action, Predicate<UIComponent> condition) {
       action.accept(this);
 
-      for(UIComponent child : this.children()) {
-         if (condition.test(child)) {
+      for(UIComponent child : new ArrayList<>(this.children())) {
+         if (child != null && condition.test(child)) {
             if (child instanceof ParentUIComponent parent) {
                 parent.forEachDescendantWhere(action, condition);
             } else {

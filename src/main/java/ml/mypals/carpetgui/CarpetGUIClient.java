@@ -15,7 +15,9 @@ import ml.mypals.carpetgui.network.server.FakePlayersSyncPayload;
 import ml.mypals.carpetgui.network.server.HelloPacketPayload;
 import ml.mypals.carpetgui.network.server.RuleStackSyncPayload;
 import ml.mypals.carpetgui.network.server.RulesPacketPayload;
+import ml.mypals.carpetgui.screen.fakePlayer.FakePlayerScreen;
 import ml.mypals.carpetgui.screen.ruleStack.RuleStackData;
+import ml.mypals.carpetgui.screen.ruleStack.RuleStackScreen;
 import ml.mypals.carpetgui.settings.CarpetGUIConfigManager;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -91,10 +93,10 @@ public class CarpetGUIClient implements ClientModInitializer {
          }
 
       });
-      ClientPlayConnectionEvents.DISCONNECT.register((ClientPlayConnectionEvents.Disconnect)(listener, mc) -> {
-         hasModOnServer = false;
-         incompleteRulesFromServer.clear();
-      });
+      // Note: deliberately not clearing on JOIN - Carpet's rules packet and
+      // the hello packet can arrive during login, before the join event,
+      // and clearing then would erase the new session's data.
+      ClientPlayConnectionEvents.DISCONNECT.register((ClientPlayConnectionEvents.Disconnect)(listener, mc) -> clearServerSessionState());
       //? if >=1.20.5 {
       ClientPlayNetworking.registerGlobalReceiver(HelloPacketPayload.ID, (payload, context) -> CarpetGUIClientPacketHandler.handleHelloPacket(payload));
       ClientPlayNetworking.registerGlobalReceiver(RuleStackSyncPayload.ID, (payload, context) -> CarpetGUIClientPacketHandler.handleRuleStackSync(payload));
@@ -174,7 +176,35 @@ public class CarpetGUIClient implements ClientModInitializer {
       *///?}
    }
 
+   /**
+    * Drops every piece of state that came from the connected server.
+    * Locally persisted preferences (favorites, recents) are kept.
+    */
+   public static void clearServerSessionState() {
+      hasModOnServer = false;
+      requesting = false;
+      cachedRuleStackData = null;
+      if (cachedCompleteRules != null) {
+         cachedCompleteRules.clear();
+      }
+      if (incompleteRulesFromServer != null) {
+         incompleteRulesFromServer.clear();
+      }
+      if (cachedCategories != null) {
+         cachedCategories.clear();
+      }
+      cachedManagers = List.of("carpet");
+      if (defaultRules != null) {
+         defaultRules.clear();
+      }
+      FakePlayerScreen.INSTANCE = null;
+      RuleStackScreen.INSTANCE = null;
+   }
+
    public static String getServerAddress(Minecraft client) {
+      if (client == null) {
+         return null;
+      }
       ServerData data = client.getCurrentServer();
       if (data != null) {
          return data.ip;

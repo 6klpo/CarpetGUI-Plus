@@ -56,13 +56,12 @@ public class TextBoxComponent extends EditBox {
    //? if <1.21.9 {
    /*@Override
    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-      boolean result = super.keyPressed(keyCode, scanCode, modifiers);
       if (keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_TAB) {
-         this.insertText("    ");
-         return true;
-      } else {
-         return result;
+         // Tab moves focus (handled by the root FocusHandler); it must not
+         // insert spaces into the text.
+         return false;
       }
+      return super.keyPressed(keyCode, scanCode, modifiers);
    }
 
    @Override
@@ -71,13 +70,12 @@ public class TextBoxComponent extends EditBox {
    }
    *///?} else {
    public boolean keyPressed(KeyEvent input) {
-      boolean result = super.keyPressed(input);
       if (input.isCycleFocus()) {
-         this.insertText("    ");
-         return true;
-      } else {
-         return result;
+         // Tab moves focus (handled by the root FocusHandler); it must not
+         // insert spaces into the text.
+         return false;
       }
+      return super.keyPressed(input);
    }
    //?}
 
@@ -105,7 +103,7 @@ public class TextBoxComponent extends EditBox {
    }
 
    public TextBoxComponent text(String text) {
-      this.setValue(text);
+      this.setValue(text == null ? "" : text);
       //? if >=1.20.2 {
       this.moveCursorToStart(false);
       //?} else {
@@ -115,7 +113,7 @@ public class TextBoxComponent extends EditBox {
    }
 
    public void setFilter(Predicate<String> predicate) {
-      this.filter = predicate;
+      this.filter = predicate == null ? Objects::nonNull : predicate;
    }
 
    public Predicate<String> getFilter() {
@@ -123,7 +121,7 @@ public class TextBoxComponent extends EditBox {
    }
 
    public void setValue(String value) {
-      if (this.filter.test(value)) {
+      if (value != null && this.filter.test(value)) {
          super.setValue(value);
       }
    }

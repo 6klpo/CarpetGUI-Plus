@@ -69,6 +69,27 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     @Override
+    public void onClose() {
+        clearInstance();
+        super.onClose();
+    }
+
+    @Override
+    public void removed() {
+        // Tab switches replace the screen without going through onClose;
+        // without this, INSTANCE would keep pointing at a dead screen and
+        // sync packets would update it instead of the visible one.
+        clearInstance();
+        super.removed();
+    }
+
+    private void clearInstance() {
+        if (INSTANCE == this) {
+            INSTANCE = null;
+        }
+    }
+
+    @Override
     public void tick() {
         super.tick();
         if (this.pendingRefreshTicks > 0 && --this.pendingRefreshTicks == 0) {
@@ -303,9 +324,20 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         }
         ItemSlotComponent component = new ItemSlotComponent(info, placeholder);
         final int clickedSlot = slot;
+        // Capture the bot this inventory snapshot belongs to. selectedName
+        // can already point at another bot (clicked in the list, sync not
+        // back yet); transferring against it would move items to/from the
+        // wrong bot.
+        final String botName = this.inventory.name();
         component.carpetGUI$mouseDown().subscribe((MouseDown) (event, doubled) -> {
+            // Left = whole stack, right = half. Middle (and any other)
+            // button is explicitly ignored instead of falling through to a
+            // whole-stack transfer.
+            if (event.button() != 0 && event.button() != 1) {
+                return false;
+            }
             boolean half = event.button() == 1;
-            sendAction(this.selectedName,
+            sendAction(botName,
                     botSide ? FakePlayerActionPayload.ACTION_TAKE_FROM_BOT
                             : FakePlayerActionPayload.ACTION_GIVE_TO_BOT,
                     clickedSlot, half);

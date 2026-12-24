@@ -79,6 +79,8 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
    private static PrefabManager prefabManager;
    private static FakePlayerManager fakePlayerManager;
    private static MinecraftServer fakePlayerManagerServer;
+   /** Serializes the global CarpetSettings.language swaps in getRules. */
+   private static final Object LANGUAGE_LOCK = new Object();
 
    public void onInitialize() {
       CarpetServer.manageExtension(this);
@@ -195,22 +197,41 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
       return fakePlayerManager;
    }
 
-   public static List<RuleData> getRules(String lang) {
-      List<RuleData> rules = new ArrayList(getRules(CarpetServer.settingsManager, lang));
-
-      for(CarpetExtension carpetExtension : CarpetServer.extensions) {
-         //? if <1.19 {
-         /*SettingsManager settingsManager = carpetExtension.customSettingsManager();
-         *///?} else {
-         SettingsManager settingsManager = carpetExtension.extensionSettingsManager();
-         //?}
-         if (settingsManager != null && !settingsManager.equals(CarpetServer.settingsManager)) {
-            rules.addAll(getRules(settingsManager, lang));
-         }
+   /**
+    * Validates a client-supplied language id before it is assigned to the
+    * global {@code CarpetSettings.language}. Only plain locale ids
+    * ("zh_cn", "en_us", ...) and "none" pass; anything else (null, empty,
+    * path-like junk) falls back so a bad packet can never corrupt the
+    * server-wide language setting.
+    */
+   private static String normalizeRuleLang(String lang, String fallback) {
+      if (lang == null) {
+         return fallback;
       }
+      String normalized = lang.trim().toLowerCase(java.util.Locale.ROOT);
+      return normalized.matches("[a-z]{2,3}(_[a-z]{2})?|none") ? normalized : fallback;
+   }
 
-      rules.addAll(getGamerulesAsRules());
-      return rules;
+   public static List<RuleData> getRules(String lang) {
+      // Hold the lock across all managers so concurrent requests in different
+      // languages cannot interleave their global language swaps.
+      synchronized (LANGUAGE_LOCK) {
+         List<RuleData> rules = new ArrayList(getRules(CarpetServer.settingsManager, lang));
+
+         for(CarpetExtension carpetExtension : CarpetServer.extensions) {
+            //? if <1.19 {
+            /*SettingsManager settingsManager = carpetExtension.customSettingsManager();
+            *///?} else {
+            SettingsManager settingsManager = carpetExtension.extensionSettingsManager();
+            //?}
+            if (settingsManager != null && !settingsManager.equals(CarpetServer.settingsManager)) {
+               rules.addAll(getRules(settingsManager, lang));
+            }
+         }
+
+         rules.addAll(getGamerulesAsRules());
+         return rules;
+      }
    }
 
    public static List<RuleData> getGamerulesAsRules() {
@@ -277,72 +298,85 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
 
    //? if <1.19 {
    /*public static List<RuleData> getRules(SettingsManager settingsManager, String lang) {
-      List<RuleData> rules = new ArrayList<>();
-      String managerID = getManagerIdentifier(settingsManager);
-      String originalLang = CarpetSettings.language;
-      CarpetSettings.language = "none";
-      try {
-         Translations.updateLanguage(null);
-      } catch (Exception ignored) {}
-      Map<ParsedRule<?>, String> enNames = new HashMap<>();
-      Map<ParsedRule<?>, String> enDescs = new HashMap<>();
-      settingsManager.getRules().forEach((rulex) -> {
-         enNames.put(rulex, rulex.name);
-         enDescs.put(rulex, rulex.translatedDescription());
-      });
-      if (lang == null || lang.equalsIgnoreCase("en_us") || lang.equalsIgnoreCase("none")) {
-         CarpetSettings.language = "none";
-      } else {
-         CarpetSettings.language = lang.toLowerCase();
-      }
-      try {
-         Translations.updateLanguage(null);
-      } catch (Exception ignored) {
-         CarpetSettings.language = "none";
-         try { Translations.updateLanguage(null); } catch (Exception ignored2) {}
-      }
+      synchronized (LANGUAGE_LOCK) {
+         List<RuleData> rules = new ArrayList<>();
+         String managerID = getManagerIdentifier(settingsManager);
+         String originalLang = CarpetSettings.language;
+         String targetLang = normalizeRuleLang(lang, "none");
+         if (targetLang.equals("en_us")) {
+            targetLang = "none";
+         }
+         try {
+            CarpetSettings.language = "none";
+            try {
+               Translations.updateLanguage(null);
+            } catch (Exception ignored) {}
+            Map<ParsedRule<?>, String> enNames = new HashMap<>();
+            Map<ParsedRule<?>, String> enDescs = new HashMap<>();
+            settingsManager.getRules().forEach((rulex) -> {
+               enNames.put(rulex, rulex.name);
+               enDescs.put(rulex, rulex.translatedDescription());
+            });
+            CarpetSettings.language = targetLang;
+            try {
+               Translations.updateLanguage(null);
+            } catch (Exception ignored) {
+               CarpetSettings.language = "none";
+               try { Translations.updateLanguage(null); } catch (Exception ignored2) {}
+            }
 
-      for(ParsedRule<?> rule : settingsManager.getRules()) {
-         String localName = rule.translatedName();
-         String localDescription = rule.translatedDescription();
-         List<Map.Entry<String, String>> translatedCategories = rule.categories.stream().map((cat) -> Map.entry(cat, Translations.tr("category." + managerID + "." + cat, Translations.tr("category." + cat, cat)))).toList();
-         String enName = (String)enNames.get(rule);
-         rules.add(new RuleData(managerID, enName, localName, rule.type, rule.defaultAsString.toLowerCase(), enName.equals("language") ? originalLang : rule.getAsString().toLowerCase(), (String)enDescs.get(rule), localDescription, rule.options.stream().toList(), translatedCategories));
+            for(ParsedRule<?> rule : settingsManager.getRules()) {
+               String localName = rule.translatedName();
+               String localDescription = rule.translatedDescription();
+               List<Map.Entry<String, String>> translatedCategories = rule.categories.stream().map((cat) -> Map.entry(cat, Translations.tr("category." + managerID + "." + cat, Translations.tr("category." + cat, cat)))).toList();
+               String enName = (String)enNames.get(rule);
+               rules.add(new RuleData(managerID, enName, localName, rule.type, rule.defaultAsString.toLowerCase(), enName.equals("language") ? (originalLang == null ? "none" : originalLang) : rule.getAsString().toLowerCase(), (String)enDescs.get(rule), localDescription, rule.options.stream().toList(), translatedCategories));
+            }
+            return rules;
+         } finally {
+            // Always restore the server-wide language, even on failure.
+            CarpetSettings.language = originalLang;
+            try {
+               Translations.updateLanguage(null);
+            } catch (Exception ignored) {}
+         }
       }
-
-      CarpetSettings.language = originalLang;
-      try {
-         Translations.updateLanguage(null);
-      } catch (Exception ignored) {}
-      return rules;
    }
    *///?} else {
    public static List<RuleData> getRules(SettingsManager settingsManager, String lang) {
-      List<RuleData> rules = new ArrayList<>();
-      String managerID = settingsManager.identifier();
-      String originalLang = CarpetSettings.language;
-      CarpetSettings.language = "en_us";
-      Translations.updateLanguage();
-      Map<CarpetRule<?>, String> enNames = new HashMap<>();
-      Map<CarpetRule<?>, String> enDescs = new HashMap<>();
-      settingsManager.getCarpetRules().forEach((rulex) -> {
-         enNames.put(rulex, rulex.name());
-         enDescs.put(rulex, RuleHelper.translatedDescription(rulex));
-      });
-      CarpetSettings.language = lang;
-      Translations.updateLanguage();
+      synchronized (LANGUAGE_LOCK) {
+         List<RuleData> rules = new ArrayList<>();
+         String managerID = settingsManager.identifier();
+         String originalLang = CarpetSettings.language;
+         String targetLang = normalizeRuleLang(lang, "en_us");
+         try {
+            CarpetSettings.language = "en_us";
+            Translations.updateLanguage();
+            Map<CarpetRule<?>, String> enNames = new HashMap<>();
+            Map<CarpetRule<?>, String> enDescs = new HashMap<>();
+            settingsManager.getCarpetRules().forEach((rulex) -> {
+               enNames.put(rulex, rulex.name());
+               enDescs.put(rulex, RuleHelper.translatedDescription(rulex));
+            });
+            CarpetSettings.language = targetLang;
+            Translations.updateLanguage();
 
-      for(CarpetRule<?> rule : settingsManager.getCarpetRules()) {
-         String localName = RuleHelper.translatedName(rule);
-         String localDescription = RuleHelper.translatedDescription(rule);
-         List<Map.Entry<String, String>> translatedCategories = rule.categories().stream().map((cat) -> Map.entry(cat, RuleHelper.translatedCategory(managerID, cat))).toList();
-         String enName = (String)enNames.get(rule);
-         rules.add(new RuleData(managerID, enName, localName, rule.type(), rule.defaultValue().toString().toLowerCase(), enName.equals("language") ? originalLang : rule.value().toString().toLowerCase(), (String)enDescs.get(rule), localDescription, rule.suggestions().stream().toList(), translatedCategories));
+            for(CarpetRule<?> rule : settingsManager.getCarpetRules()) {
+               String localName = RuleHelper.translatedName(rule);
+               String localDescription = RuleHelper.translatedDescription(rule);
+               List<Map.Entry<String, String>> translatedCategories = rule.categories().stream().map((cat) -> Map.entry(cat, RuleHelper.translatedCategory(managerID, cat))).toList();
+               String enName = (String)enNames.get(rule);
+               rules.add(new RuleData(managerID, enName, localName, rule.type(), rule.defaultValue().toString().toLowerCase(), enName.equals("language") ? (originalLang == null ? "en_us" : originalLang) : rule.value().toString().toLowerCase(), (String)enDescs.get(rule), localDescription, rule.suggestions().stream().toList(), translatedCategories));
+            }
+            return rules;
+         } finally {
+            // Always restore the server-wide language, even on failure.
+            CarpetSettings.language = originalLang;
+            try {
+               Translations.updateLanguage();
+            } catch (Exception ignored) {}
+         }
       }
-
-      CarpetSettings.language = originalLang;
-      Translations.updateLanguage();
-      return rules;
    }
    //?}
 
@@ -484,30 +518,90 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
       return out.isEmpty() ? null : out;
    }
 
+   /** Marker files recording that a one-time default was already applied. */
+   private static Path defaultMarker(String name) {
+      return FabricLoader.getInstance().getConfigDir()
+              .resolve("carpetguiplus").resolve(name);
+   }
+
+   private static boolean hasDefaultMarker(String name) {
+      try {
+         return Files.exists(defaultMarker(name));
+      } catch (Exception e) {
+         return false;
+      }
+   }
+
+   private static void writeDefaultMarker(String name) {
+      try {
+         Path marker = defaultMarker(name);
+         Files.createDirectories(marker.getParent());
+         Files.writeString(marker, "applied\n");
+      } catch (Exception e) {
+         LOGGER.warn("[CarpetGUI Plus] Failed to record default marker {}", name, e);
+      }
+   }
+
    public void onServerLoadedWorlds(MinecraftServer server) {
-      // CarpetGUI Plus defaults Carpet's own language rule to Simplified Chinese.
+      // CarpetGUI Plus defaults Carpet's own language rule to Simplified Chinese,
+      // but only as a first-run default: a marker records that the default was
+      // applied once, so a user who later switches back to en_us (or any other
+      // language) is never forced back to zh_cn. An unset language
+      // (null/empty/none) still defaults to zh_cn.
       try {
          String lang = CarpetSettings.language;
-         if (lang == null || lang.isEmpty() || lang.equalsIgnoreCase("en_us") || lang.equalsIgnoreCase("none")) {
+         boolean unset = lang == null || lang.isBlank() || lang.equalsIgnoreCase("none");
+         boolean firstRun = !hasDefaultMarker(".language-default-applied");
+         if (unset || (firstRun && lang.equalsIgnoreCase("en_us"))) {
             CarpetSettings.language = "zh_cn";
             LOGGER.info("[CarpetGUI Plus] Carpet language defaulted to zh_cn");
+         }
+         if (firstRun) {
+            writeDefaultMarker(".language-default-applied");
          }
       } catch (Exception e) {
          LOGGER.warn("[CarpetGUI Plus] Failed to default Carpet language to zh_cn", e);
       }
-      // Fake-player page needs Carpet's commandPlayer rule; enable it by
-      // default so users don't have to know to turn it on first. Reflection
-      // because the field type differs across Carpet versions (boolean/String).
-      try {
-         java.lang.reflect.Field commandPlayer = CarpetSettings.class.getField("commandPlayer");
-         if (commandPlayer.getType() == boolean.class) {
-            commandPlayer.setBoolean(null, true);
-         } else {
-            commandPlayer.set(null, "true");
+      // Fake-player page needs Carpet's commandPlayer rule; default it once so
+      // users don't have to know to turn it on first: fully enabled ("true") in
+      // singleplayer, ops-only on a dedicated server. A marker ensures a user
+      // who later turns it off is not overridden on the next world load.
+      // Reflection because the field type differs across Carpet versions
+      // (boolean in old versions, String "true"/"false"/"ops" in newer ones).
+      if (!hasDefaultMarker(".commandplayer-default-applied")) {
+         try {
+            boolean singleplayer = server != null && server.isSingleplayer();
+            String desired = singleplayer ? "true" : "ops";
+            java.lang.reflect.Field commandPlayer = CarpetSettings.class.getField("commandPlayer");
+            Class<?> type = commandPlayer.getType();
+            if (type == boolean.class || type == Boolean.class) {
+               // Boolean fields cannot express "ops"; enabled is the closest
+               // equivalent (old Carpet gated /player behind ops anyway).
+               commandPlayer.set(null, Boolean.TRUE);
+            } else if (type == String.class) {
+               commandPlayer.set(null, desired);
+            } else if (type.isEnum()) {
+               Object value = null;
+               for (Object constant : type.getEnumConstants()) {
+                  if (((Enum<?>) constant).name().equalsIgnoreCase(desired)) {
+                     value = constant;
+                     break;
+                  }
+               }
+               if (value == null) {
+                  throw new IllegalStateException("commandPlayer enum has no " + desired + " value");
+               }
+               commandPlayer.set(null, value);
+            } else {
+               throw new IllegalStateException("unsupported commandPlayer type " + type.getName());
+            }
+            writeDefaultMarker(".commandplayer-default-applied");
+            LOGGER.info("[CarpetGUI Plus] Carpet commandPlayer rule defaulted to {} ({})",
+                    desired, singleplayer ? "singleplayer" : "dedicated server");
+         } catch (Exception e) {
+            // No marker on failure: retry on the next world load.
+            LOGGER.warn("[CarpetGUI Plus] Failed to default commandPlayer", e);
          }
-         LOGGER.info("[CarpetGUI Plus] Carpet commandPlayer rule enabled by default");
-      } catch (Exception e) {
-         LOGGER.warn("[CarpetGUI Plus] Failed to enable commandPlayer by default", e);
       }
       prefabManager = new PrefabManager(server);
       prefabManager.init();

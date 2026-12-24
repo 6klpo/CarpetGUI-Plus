@@ -10,6 +10,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -27,9 +28,26 @@ public class CarpetClientNetworkMixin {
       at = {@At("TAIL")}
    )
    private static void hookRulesHandler(CallbackInfo ci) {
+      if (dataHandlers == null) {
+         return;
+      }
       BiConsumer original = (BiConsumer) dataHandlers.get("Rules");
       if (original != null) {
          dataHandlers.put("Rules", (BiConsumer) (player, tag) -> {
+            try {
+               carpetGUI$collectRules(tag);
+            } catch (Throwable error) {
+               // Never let our parsing break Carpet's own handling below.
+               CarpetGUIClient.LOGGER.warn("Failed to collect Carpet rules from network packet", error);
+            } finally {
+               original.accept(player, tag);
+            }
+         });
+      }
+   }
+
+   @Unique
+   private static void carpetGUI$collectRules(Object tag) {
             if (tag instanceof CompoundTag ruleset) {
                //? if <1.21.5 {
                /*for (String ruleKey : ruleset.getAllKeys()) {
@@ -52,7 +70,7 @@ public class CarpetClientNetworkMixin {
                         ruleData.manager = managerName;
                         ruleData.value = value;
                         ruleData.name = ruleName;
-                        Optional<RuleData> existing = CarpetGUIClient.incompleteRulesFromServer.stream().filter((r) -> r.name.equals(ruleData.name)).findFirst();
+                        Optional<RuleData> existing = CarpetGUIClient.incompleteRulesFromServer.stream().filter((r) -> r != null && r.name != null && r.name.equals(ruleData.name)).findFirst();
                         if (existing.isPresent()) {
                            ((RuleData)existing.get()).value = ruleData.value;
                         } else {
@@ -62,9 +80,6 @@ public class CarpetClientNetworkMixin {
                   }
                }
             }
-            original.accept(player, tag);
-         });
-      }
    }
 }
 

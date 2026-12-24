@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 import ml.mypals.carpetgui.CarpetGUIClient;
 import ml.mypals.carpetgui.network.RuleData;
 import ml.mypals.carpetgui.screen.ScreenUtils;
+import ml.mypals.carpetgui.screen.ruleGroup.RuleCommand;
 import ml.mypals.carpetgui.settings.CarpetGUIConfigManager;
 import ml.mypals.carpetgui.ui.component.DropdownComponent;
 import ml.mypals.carpetgui.ui.component.LabelComponent;
@@ -109,6 +110,8 @@ public class RuleWidget {
    }
 
    private void refresh() {
+      // Rebuilding the row orphans any open preset dropdown anchored to it.
+      closeActiveDropdown();
       this.row.clearChildren();
       this.buildContent();
    }
@@ -144,29 +147,42 @@ public class RuleWidget {
 
       if (!Objects.equals(this.ruleData.value, this.ruleData.defaultValue)) {
          rightCol.child(ScreenUtils.buildSpriteToggle(ScreenUtils.RESET, 10, 11, (wrapper) -> {
-            String cmd = !this.isGamerule && this.isLocked ? this.ruleData.manager + " setDefault " : this.ruleData.manager + " ";
-            this.sendCommand(cmd + this.orgName + " " + this.ruleData.defaultValue);
-            this.ruleData.value = this.ruleData.defaultValue;
+            String action = !this.isGamerule && this.isLocked ? "setDefault" : null;
+            boolean ok = this.sendCommand(RuleCommand.buildRuleCommand(this.ruleData.manager, action, this.orgName, this.ruleData.defaultValue));
+            if (ok) {
+               this.ruleData.value = this.ruleData.defaultValue;
+            }
             this.refresh();
-            this.screen.refreshScreen();
+            if (ok) {
+               this.screen.refreshScreen();
+            }
          }));
       }
 
       if (!this.isGamerule) {
          rightCol.child(ScreenUtils.buildSpriteToggle(this.isLocked ? ScreenUtils.LOCK_ON : ScreenUtils.LOCK_OFF, 10, 11, (wrapper) -> {
-            this.isLocked = !this.isLocked;
-            if (!this.isLocked) {
-               this.sendCommand(this.ruleData.manager + " removeDefault " + this.orgName);
+            boolean targetLocked = !this.isLocked;
+            boolean ok;
+            if (targetLocked) {
+               ok = this.sendCommand(RuleCommand.buildRuleCommand(this.ruleData.manager, "setDefault", this.orgName, this.ruleData.value));
+            } else {
+               // Unlocking = removeDefault, then re-apply the current value as a plain setting.
+               ok = this.sendCommand(RuleCommand.buildRuleCommand(this.ruleData.manager, "removeDefault", this.orgName, null))
+                     && this.sendCommand(RuleCommand.buildRuleCommand(this.ruleData.manager, null, this.orgName, this.ruleData.value));
             }
-
-            String cmd = this.isLocked ? this.ruleData.manager + " setDefault " : this.ruleData.manager + " ";
-            this.sendCommand(cmd + this.orgName + " " + this.ruleData.value);
+            if (!ok) {
+               // Not sent (e.g. disconnected): roll back by leaving state and icon untouched.
+               this.refresh();
+               return;
+            }
+            this.isLocked = targetLocked;
             if (this.isLocked) {
-               CarpetGUIClient.defaultRules.add(this.orgName);
+               if (!CarpetGUIClient.defaultRules.contains(this.orgName)) {
+                  CarpetGUIClient.defaultRules.add(this.orgName);
+               }
             } else {
                CarpetGUIClient.defaultRules.remove(this.orgName);
             }
-
             ScreenUtils.swapTexture(wrapper, this.isLocked ? ScreenUtils.LOCK_ON : ScreenUtils.LOCK_OFF, 10, 11);
             this.screen.refreshScreen();
          }));
@@ -197,12 +213,16 @@ public class RuleWidget {
       wrapper.child(ScreenUtils.makeTexture(this.currentBoolValue ? ScreenUtils.TRUE_TEX : ScreenUtils.FALSE_TEX, 30, 13));
       wrapper.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
          Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
-         this.currentBoolValue = !this.currentBoolValue;
-         String var10001 = this.ruleData.manager;
-         this.sendCommand(var10001 + " " + this.orgName + " " + this.currentBoolValue);
-         this.ruleData.value = this.currentBoolValue ? "true" : "false";
+         boolean newValue = !this.currentBoolValue;
+         boolean ok = this.sendCommand(RuleCommand.buildRuleCommand(this.ruleData.manager, null, this.orgName, Boolean.toString(newValue)));
+         if (ok) {
+            this.currentBoolValue = newValue;
+            this.ruleData.value = newValue ? "true" : "false";
+         }
          this.refresh();
-         this.screen.refreshScreen();
+         if (ok) {
+            this.screen.refreshScreen();
+         }
          return true;
       });
       return wrapper;
@@ -227,14 +247,18 @@ public class RuleWidget {
          box.setSuggestion("");
       });
       box.carpetGUI$focusLost().subscribe((FocusLost)() -> {
-         String val = box.getValue();
+         String val = box.getValue().trim();
          if (!val.isEmpty()) {
-            this.sendCommand(this.ruleData.manager + " " + this.orgName + " " + val);
-            this.ruleData.value = val;
-            box.setValue("");
-            box.setSuggestion(this.ruleData.value);
+            boolean ok = this.sendCommand(RuleCommand.buildRuleCommand(this.ruleData.manager, null, this.orgName, val));
+            if (ok) {
+               this.ruleData.value = val;
+            }
+            // On failure ruleData keeps the old value, so the rebuilt row
+            // shows the previous value again instead of the rejected edit.
             this.refresh();
-            this.screen.refreshScreen();
+            if (ok) {
+               this.screen.refreshScreen();
+            }
          }
 
       });
@@ -270,11 +294,15 @@ public class RuleWidget {
       dropdown.carpetGUI$positioning(Positioning.absolute(0, 0));
       for (String suggestion : this.ruleData.suggestions) {
          dropdown.button(Component.literal(suggestion), (d) -> {
-            this.sendCommand(this.ruleData.manager + " " + this.orgName + " " + suggestion);
-            this.ruleData.value = suggestion;
             closeActiveDropdown();
+            boolean ok = this.sendCommand(RuleCommand.buildRuleCommand(this.ruleData.manager, null, this.orgName, suggestion));
+            if (ok) {
+               this.ruleData.value = suggestion;
+            }
             this.refresh();
-            this.screen.refreshScreen();
+            if (ok) {
+               this.screen.refreshScreen();
+            }
          });
       }
 
@@ -293,8 +321,14 @@ public class RuleWidget {
          if (root == null) {
             return true;
          }
+         if (activeDropdown == dropdown) {
+            closeActiveDropdown();
+            return true;
+         }
          if (dropdown.carpetGUI$parent() == null) {
             root.queue(() -> {
+               // Never leave a previous dropdown/scrim mounted under the new one.
+               closeActiveDropdown();
                // T16-a: fixed pixel width — fill(100) re-anchors to the root and
                // stretched the list across the whole screen when mounted here.
                int listW = Math.max(computeSuggestionWidth(), valueButton.carpetGUI$fullSize().width());
@@ -397,7 +431,17 @@ public class RuleWidget {
       CarpetGUIConfigManager.recordRecentRule(this.orgName);
    }
 
-   private void sendCommand(String cmd) {
+   /**
+    * Sends a rule command, or stages it in queued-group mode.
+    *
+    * @return true when the change was sent or staged, so callers may update the
+    *         local value; false when it could not be sent at all (disconnected),
+    *         in which case callers must roll back their optimistic update.
+    *         A sent command can still be rejected by the server (no permission,
+    *         invalid value): there is no ack channel, so the overlay says "sent"
+    *         and the server's chat feedback remains the source of truth.
+    */
+   private boolean sendCommand(String cmd) {
       ClientPacketListener conn = Minecraft.getInstance().getConnection();
       if (this.screen.instantAffect && conn != null) {
          recordRecent();
@@ -406,15 +450,15 @@ public class RuleWidget {
          *///?} else {
          conn.sendCommand(cmd);
          //?}
-         // Show the sent command as action-bar feedback so the user sees the change was applied.
          var player = Minecraft.getInstance().player;
          if (player != null) {
             //? if <26.1 {
-            /*player.displayClientMessage(Component.literal("\u2713 " + cmd).withStyle(ChatFormatting.GREEN), true);
+            /*player.displayClientMessage(Component.translatable("gui.tip.command_sent", cmd).withStyle(ChatFormatting.GREEN), true);
             *///?} else {
-            player.sendOverlayMessage(Component.literal("\u2713 " + cmd).withStyle(ChatFormatting.GREEN));
+            player.sendOverlayMessage(Component.translatable("gui.tip.command_sent", cmd).withStyle(ChatFormatting.GREEN));
             //?}
          }
+         return true;
       } else if (!this.screen.instantAffect) {
          // Changes are queued into a rule group instead of applied; remind the user how they get applied.
          var player = Minecraft.getInstance().player;
@@ -425,6 +469,7 @@ public class RuleWidget {
             player.sendOverlayMessage(Component.translatable("gui.tip.queued_group").withStyle(ChatFormatting.GOLD));
             //?}
          }
+         return true;
       } else {
          // Not connected: the change cannot reach the server.
          var player = Minecraft.getInstance().player;
@@ -435,6 +480,7 @@ public class RuleWidget {
             player.sendOverlayMessage(Component.translatable("gui.tip.not_connected").withStyle(ChatFormatting.RED));
             //?}
          }
+         return false;
       }
    }
 }

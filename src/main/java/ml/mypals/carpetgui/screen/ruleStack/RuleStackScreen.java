@@ -53,6 +53,8 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    private FlowLayout prefabDynamic;
    private FlowLayout timelineLayout;
    private FlowLayout changesLayout;
+   /** True while the changes pane shows the pending (uncommitted) view. */
+   private boolean pendingView = false;
    /** ruleKeys that are still pending (uncommitted); checkboxes shown for these. */
    private final java.util.Set<String> pendingRuleKeys = new java.util.HashSet<>();
    /** T18-v2: user-selected pending rules for selective rollback. */
@@ -75,6 +77,27 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          this.requestSync();
       }
 
+   }
+
+   @Override
+   public void onClose() {
+      this.clearInstance();
+      super.onClose();
+   }
+
+   @Override
+   public void removed() {
+      // Tab switches replace the screen without going through onClose;
+      // without this, INSTANCE would keep pointing at a dead screen and
+      // sync packets would update it instead of the visible one.
+      this.clearInstance();
+      super.removed();
+   }
+
+   private void clearInstance() {
+      if (INSTANCE == this) {
+         INSTANCE = null;
+      }
    }
 
    protected @NotNull OwoUIAdapter<FlowLayout> createAdapter() {
@@ -497,7 +520,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          header.append(Component.literal(" ").append(Component.translatable("gui.rulestack.future_marker").withStyle(ChatFormatting.AQUA)));
       }
 
-      this.rebuildChanges(layer.changes(), header);
+      this.rebuildChanges(layer.changes(), header, false);
    }
 
    private void selectPending() {
@@ -505,21 +528,25 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       this.rebuildTimeline();
       RuleStackData data = CarpetGUIClient.cachedRuleStackData;
       if (data != null) {
-         this.rebuildChanges(data.pendingChanges(), Component.translatable("gui.rulestack.pending_changes", new Object[]{String.valueOf(data.pendingChanges().size())}).withStyle(ChatFormatting.AQUA));
+         this.rebuildChanges(data.pendingChanges(), Component.translatable("gui.rulestack.pending_changes", new Object[]{String.valueOf(data.pendingChanges().size())}).withStyle(ChatFormatting.AQUA), true);
       }
    }
 
-   private void rebuildChanges(List<RuleStackSyncPayload.ChangeInfo> changes, Component header) {
-      this.rebuildChanges(changes, header, false);
+   private void rebuildChanges(List<RuleStackSyncPayload.ChangeInfo> changes, Component header, boolean pendingView) {
+      this.rebuildChanges(changes, header, pendingView, false);
    }
 
-   private void rebuildChanges(List<RuleStackSyncPayload.ChangeInfo> changes, Component header, boolean keepSelection) {
+   private void rebuildChanges(List<RuleStackSyncPayload.ChangeInfo> changes, Component header, boolean pendingView, boolean keepSelection) {
+      // The pending view is identified by this state flag, set by the
+      // caller that knows which view it is showing. (It used to sniff the
+      // header text for the Chinese word for "uncommitted", which broke
+      // the selective-rollback checkboxes in every other language.)
+      this.pendingView = pendingView;
       this.pendingRuleKeys.clear();
       if (!keepSelection) {
          this.selectedForUndo.clear();
       }
-      boolean pendingView = header != null && header.getString().contains("未提交");
-      if (pendingView) {
+      if (this.pendingView) {
          for (RuleStackSyncPayload.ChangeInfo c : changes) {
             if (c.ruleKey() != null) {
                this.pendingRuleKeys.add(c.ruleKey());
@@ -575,7 +602,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       valRow.child(this.valueLabel(c.newValue(), c.newIsDefault(), "§a"));
       // T18-v2: selective rollback — pending cards get a checkbox; the bottom-right
       // button undoes exactly the checked ones. Committed history stays read-only.
-      boolean isPending = this.pendingRuleKeys.contains(c.ruleKey() == null ? "" : c.ruleKey());
+      boolean isPending = this.pendingView && this.pendingRuleKeys.contains(c.ruleKey() == null ? "" : c.ruleKey());
       if (isPending) {
          final String key = c.ruleKey();
          boolean checked = this.selectedForUndo.contains(key);
@@ -609,7 +636,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          this.rebuildChanges(data.pendingChanges(),
                  Component.translatable("gui.rulestack.pending_changes",
                          String.valueOf(data.pendingChanges().size())).withStyle(ChatFormatting.AQUA),
-                 true);
+                 true, true);
       }
    }
 
@@ -666,6 +693,8 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private void clearChangesPane() {
+      this.pendingView = false;
+      this.pendingRuleKeys.clear();
       if (this.changesHeaderLabel != null) {
          this.changesHeaderLabel.text(Component.translatable("gui.rulestack.select_layer"));
       }

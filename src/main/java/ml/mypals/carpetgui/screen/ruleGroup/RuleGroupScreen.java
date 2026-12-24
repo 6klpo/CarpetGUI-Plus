@@ -14,9 +14,11 @@ import ml.mypals.carpetgui.network.client.CarpetGUIClientPacketHandler;
 import ml.mypals.carpetgui.screen.ScreenTabBar;
 import ml.mypals.carpetgui.screen.ScreenUtils;
 import ml.mypals.carpetgui.ui.base.BaseOwoScreen;
+import ml.mypals.carpetgui.ui.component.ButtonComponent;
 import ml.mypals.carpetgui.ui.component.TextBoxComponent;
 import ml.mypals.carpetgui.ui.component.UIComponents;
 import ml.mypals.carpetgui.ui.container.FlowLayout;
+import ml.mypals.carpetgui.ui.container.OverlayContainer;
 import ml.mypals.carpetgui.ui.container.ScrollContainer;
 import ml.mypals.carpetgui.ui.container.UIContainers;
 import ml.mypals.carpetgui.ui.core.Color;
@@ -37,7 +39,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
-import net.minecraft.util.Util;
 import org.jetbrains.annotations.NotNull;
 
 @Environment(EnvType.CLIENT)
@@ -47,6 +48,7 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
    public boolean requestingRulesForNewGroup = false;
    private List<TextBoxComponent> currentBoxes = new ArrayList();
    private RuleGroup currentGroup;
+   private OverlayContainer<FlowLayout> confirmOverlay;
 
    protected @NotNull OwoUIAdapter<FlowLayout> createAdapter() {
       return OwoUIAdapter.<FlowLayout>create(this, UIContainers::verticalFlow);
@@ -64,13 +66,8 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       this.leftContent.gap(2);
       this.leftContent.padding(Insets.of(2));
       if (!groups.isEmpty()) {
-         RuleGroup selected = (RuleGroup)groups.get(0);
-         this.currentGroup = selected;
-         this.currentBoxes = new ArrayList();
-
-         for(RuleCommand cmd : selected.commands()) {
-            this.leftContent.child(this.buildRow(cmd, this.currentBoxes));
-         }
+         this.currentGroup = mutableCopy((RuleGroup)groups.get(0));
+         this.rebuildLeftPanel();
       }
 
       ScrollContainer<FlowLayout> rulesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(80), this.leftContent);
@@ -106,8 +103,18 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
             continue;
          }
 
+         String incomingBase = path.getFileName().toString().replaceFirst("(?i)\\.txt$", "");
+         if (!RuleGroupLoader.isValidGroupName(incomingBase)) {
+            ++skipped;
+            continue;
+         }
          try {
+            Files.createDirectories(saveDir);
             Path target = saveDir.resolve(path.getFileName());
+            if (!RuleGroupLoader.isDirectChildOfGroupsDir(target)) {
+               ++skipped;
+               continue;
+            }
             if (Files.exists(target)) {
                // Never overwrite an existing group silently; rename the incoming file instead.
                String base = path.getFileName().toString().replaceFirst("\\.txt$", "");
@@ -145,7 +152,7 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       bar.gap(6);
       FlowLayout exec = ScreenUtils.btn(Component.translatable("gui.rulegroups.execute"), Sizing.content(), Sizing.fill(100), this::executeCurrent);
       FlowLayout file = ScreenUtils.btn(Component.translatable("gui.rulegroups.file"), Sizing.content(), Sizing.fill(100), () ->
-              Util.getPlatform().openFile(RuleGroupLoader.GROUPS_DIR.toFile()));
+              ScreenUtils.openFolder(RuleGroupLoader.GROUPS_DIR));
       FlowLayout newGroup = ScreenUtils.btn(Component.translatable("gui.rulegroups.new"), Sizing.content(), Sizing.fill(100), () -> {
          this.requestingRulesForNewGroup = true;
          CarpetGUIClientPacketHandler.openRuleEditScreen(false);
@@ -158,56 +165,184 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       return bar;
    }
 
+   private static RuleGroup mutableCopy(RuleGroup group) {
+      return group == null ? null : new RuleGroup(group.name(), group.filePath(), new ArrayList<>(group.commands()));
+   }
+
+   /** Rebuilds the left rows from scratch so every textbox is bound 1:1 to its command. */
+   private void rebuildLeftPanel() {
+      if (this.leftContent == null) {
+         return;
+      }
+      this.leftContent.clearChildren();
+      this.currentBoxes = new ArrayList<>();
+      if (this.currentGroup != null) {
+         for (RuleCommand cmd : this.currentGroup.commands()) {
+            this.leftContent.child(this.buildRow(cmd, this.currentBoxes));
+         }
+      }
+   }
+
+   /**
+    * Folds current textbox contents back into the command list. Index-based, but
+    * only ever called while boxes and commands are parallel (rebuildLeftPanel
+    * re-establishes that after every structural change such as deleting a row).
+    */
+   private void syncBoxesToCommands() {
+      if (this.currentGroup == null) {
+         return;
+      }
+      List<RuleCommand> cmds = this.currentGroup.commands();
+      List<RuleCommand> updated = new ArrayList<>(cmds.size());
+      for (int i = 0; i < cmds.size(); i++) {
+         RuleCommand cm = cmds.get(i);
+         String val = i < this.currentBoxes.size() ? this.currentBoxes.get(i).getValue() : cm.value();
+         updated.add(new RuleCommand(cm.id(), cm.prefix(), cm.ruleName(), val, cm.locked(), cm.removeDefault(), cm.understandable()));
+      }
+      this.currentGroup = new RuleGroup(this.currentGroup.name(), this.currentGroup.filePath(), updated);
+   }
+
    private void addCommandToCurrentGroup() {
       if (this.currentGroup != null) {
-         int id = !this.currentGroup.commands().isEmpty() ? ((RuleCommand)this.currentGroup.commands().get(this.currentGroup.commands().size() - 1)).id() + 1 : 0;
-         RuleCommand blank = new RuleCommand(id, (String)null, (String)null, "", false, false);
-         this.currentGroup.commands().add(blank);
-         this.leftContent.child(this.buildRow(blank, this.currentBoxes));
+         this.syncBoxesToCommands();
+         int id = this.currentGroup.commands().stream().mapToInt(RuleCommand::id).max().orElse(-1) + 1;
+         this.currentGroup.commands().add(new RuleCommand(id, null, null, "", false, false));
+         this.rebuildLeftPanel();
       }
    }
 
    private void saveCurrent() {
       if (this.currentGroup != null) {
-         List<RuleCommand> updated = new ArrayList();
-
-         for(int i = 0; i < this.currentGroup.commands().size(); ++i) {
-            RuleCommand cm = (RuleCommand)this.currentGroup.commands().get(i);
-            updated.add(new RuleCommand(cm.id(), cm.prefix(), cm.ruleName(), ((TextBoxComponent)this.currentBoxes.get(i)).getValue(), cm.locked(), cm.understandable()));
+         this.syncBoxesToCommands();
+         if (!RuleGroupLoader.save(this.currentGroup)) {
+            this.showOverlayMessage(Component.translatable("gui.rulegroups.save_failed").withStyle(ChatFormatting.RED));
          }
+      }
+   }
 
-         RuleGroupLoader.save(new RuleGroup(this.currentGroup.name(), this.currentGroup.filePath(), updated));
+   private void showOverlayMessage(Component msg) {
+      Minecraft mc = Minecraft.getInstance();
+      if (mc.player != null) {
+         //? if <26.1 {
+         /*mc.player.displayClientMessage(msg, true);
+         *///?} else {
+         mc.player.sendOverlayMessage(msg);
+         //?}
       }
    }
 
    private void executeCurrent() {
-      if (this.currentGroup != null) {
-         Minecraft mc = Minecraft.getInstance();
-         if (mc.player != null && mc.getConnection() != null) {
-            List<RuleCommand> cmds = this.currentGroup.commands();
-
-            for(int i = 0; i < cmds.size(); ++i) {
-               RuleCommand cmd = (RuleCommand)cmds.get(i);
-               String val = i < this.currentBoxes.size() ? ((TextBoxComponent)this.currentBoxes.get(i)).getValue() : null;
-               String result = cmd.toCommand(val);
-               //? if <1.19 {
-               /*mc.getConnection().send(new net.minecraft.network.protocol.game.ServerboundChatPacket(result));
-               *///?} else {
-               if (result.startsWith("/")) {
-                  mc.getConnection().sendCommand(result.substring(1));
-               } else {
-                  mc.getConnection().sendChat(result);
-               }
-               //?}
-            }
-
+      if (this.currentGroup == null) {
+         return;
+      }
+      Minecraft mc = Minecraft.getInstance();
+      if (mc.player == null || mc.getConnection() == null) {
+         this.showOverlayMessage(Component.translatable("gui.tip.not_connected").withStyle(ChatFormatting.RED));
+         return;
+      }
+      this.syncBoxesToCommands();
+      List<String> lines = new ArrayList<>();
+      List<String> customLines = new ArrayList<>();
+      for (RuleCommand cmd : this.currentGroup.commands()) {
+         String result = cmd.toCommand(cmd.value());
+         if (result == null || result.isBlank()) {
+            continue;
+         }
+         lines.add(result);
+         if (cmd.needsExecutionConfirmation()) {
+            customLines.add(result);
          }
       }
+      if (lines.isEmpty()) {
+         return;
+      }
+      // Imported group files can contain arbitrary commands (/op, /stop, ...).
+      // Plain manager/gamerule assignments run directly; anything else needs an
+      // explicit confirmation listing exactly what will be sent.
+      if (customLines.isEmpty()) {
+         this.doExecute(lines);
+      } else {
+         this.showCustomCommandConfirmation(customLines, () -> this.doExecute(lines));
+      }
+   }
+
+   private void doExecute(List<String> lines) {
+      Minecraft mc = Minecraft.getInstance();
+      if (mc.player == null || mc.getConnection() == null) {
+         this.showOverlayMessage(Component.translatable("gui.tip.not_connected").withStyle(ChatFormatting.RED));
+         return;
+      }
+      int sent = 0;
+      for (String result : lines) {
+         //? if <1.19 {
+         /*mc.getConnection().send(new net.minecraft.network.protocol.game.ServerboundChatPacket(result));
+         *///?} else {
+         if (result.startsWith("/")) {
+            mc.getConnection().sendCommand(result.substring(1));
+         } else {
+            mc.getConnection().sendChat(result);
+         }
+         //?}
+         ++sent;
+      }
+      // Commands are fire-and-forget: there is no ack channel, so say "sent",
+      // not "applied" — a server rejection shows up in chat.
+      this.showOverlayMessage(Component.translatable("gui.rulegroups.execute_sent", sent).withStyle(ChatFormatting.GREEN));
+   }
+
+   private void showCustomCommandConfirmation(List<String> customLines, Runnable onConfirm) {
+      this.hideConfirmation();
+      FlowLayout dialog = UIContainers.verticalFlow(Sizing.fixed(280), Sizing.content());
+      dialog.surface(Surface.VANILLA_TRANSLUCENT.and(Surface.outline(2010107855)))
+            .alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+      dialog.padding(Insets.of(6));
+      dialog.gap(4);
+      dialog.child(UIComponents.label(Component.translatable("gui.rulegroups.confirm_custom.title")).color(Color.ofArgb(0xFFFFC24B)).shadow(true));
+      dialog.child(UIComponents.label(Component.translatable("gui.rulegroups.confirm_custom.body", customLines.size())).color(Color.WHITE));
+      int shown = 0;
+      for (String line : customLines) {
+         if (++shown > 8) {
+            dialog.child(UIComponents.label(Component.literal("… +" + (customLines.size() - 8))).color(Color.ofArgb(0xFFAAAAAA)));
+            break;
+         }
+         String display = line.length() > 64 ? line.substring(0, 64) + "…" : line;
+         dialog.child(UIComponents.label(Component.literal(display)).color(Color.ofArgb(0xFFFF8888)));
+      }
+      FlowLayout buttons = UIContainers.horizontalFlow(Sizing.fill(90), Sizing.fixed(26));
+      buttons.gap(8).horizontalAlignment(HorizontalAlignment.CENTER);
+      ButtonComponent cancel = UIComponents.button(Component.translatable("gui.rulegroups.cancel"), (b) -> this.hideConfirmation());
+      cancel.sizing(Sizing.fill(45), Sizing.fixed(22));
+      ButtonComponent confirm = UIComponents.button(Component.translatable("gui.rulegroups.confirm_custom.execute"), (b) -> {
+         this.hideConfirmation();
+         onConfirm.run();
+      });
+      confirm.sizing(Sizing.fill(45), Sizing.fixed(22));
+      buttons.child(cancel);
+      buttons.child(confirm);
+      dialog.child(buttons);
+      this.confirmOverlay = UIContainers.<FlowLayout>overlay(dialog);
+      this.confirmOverlay.surface(Surface.flat(UITheme.BG_SCRIM));
+      this.confirmOverlay.closeOnClick(true);
+      FlowLayout root = (FlowLayout)this.uiAdapter.rootComponent;
+      root.child(root.children().size(), this.confirmOverlay);
+   }
+
+   private void hideConfirmation() {
+      if (this.confirmOverlay != null && this.confirmOverlay.carpetGUI$parent() != null) {
+         this.confirmOverlay.carpetGUI$parent().removeChild(this.confirmOverlay);
+      }
+      this.confirmOverlay = null;
+   }
+
+   @Override
+   public void removed() {
+      this.hideConfirmation();
+      super.removed();
    }
 
    private FlowLayout buildGroupEntry(RuleGroup group) {
       FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(20));
-      boolean selected = this.currentGroup.name().equals(group.name());
+      boolean selected = this.currentGroup != null && this.currentGroup.name().equals(group.name());
       row.surface(Surface.flat(selected ? 1342572038 : 537265670));
       row.verticalAlignment(VerticalAlignment.CENTER);
       row.horizontalAlignment(HorizontalAlignment.CENTER);
@@ -223,14 +358,16 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
          return true;
       });
       FlowLayout del = ScreenUtils.buildSpriteToggle(ScreenUtils.NO, 10, 11, (wrapper) -> {
+         boolean wasCurrent = this.currentGroup != null && this.currentGroup.name().equals(group.name());
          RuleGroupLoader.delete(group);
-         this.rebuildRightPanel();
-         if (this.currentGroup != null && this.currentGroup.name().equals(group.name())) {
-            this.leftContent.clearChildren();
-            this.currentBoxes.clear();
+         if (wasCurrent) {
+            // Clear selection before rebuilding so rebuildRightPanel picks the
+            // next group (or none) and refreshes the left panel to match.
             this.currentGroup = null;
+            this.leftContent.clearChildren();
+            this.currentBoxes = new ArrayList<>();
          }
-
+         this.rebuildRightPanel();
       });
       del.sizing(Sizing.fixed(14), Sizing.fixed(14));
       row.child(del);
@@ -238,16 +375,22 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private void rebuildRightPanel() {
+      if (this.rightContent == null) {
+         return;
+      }
+      List<RuleGroup> groups = RuleGroupLoader.loadAll();
+      boolean currentStillExists = this.currentGroup != null
+            && groups.stream().anyMatch((g) -> g.name().equals(this.currentGroup.name()));
+      if (!currentStillExists) {
+         // Deleted (or never selected): fall back to the first remaining group
+         // and rebuild the left panel so UI and currentGroup cannot diverge.
+         this.currentGroup = groups.isEmpty() ? null : mutableCopy(groups.get(0));
+         this.rebuildLeftPanel();
+      }
       this.rightContent.clearChildren();
-
-      for(RuleGroup group : RuleGroupLoader.loadAll()) {
-         if (this.currentGroup == null) {
-            this.currentGroup = group;
-         }
-
+      for (RuleGroup group : groups) {
          this.rightContent.child(this.buildGroupEntry(group));
       }
-
    }
 
    private FlowLayout buildRow(RuleCommand cmd, List<TextBoxComponent> valueBoxes) {
@@ -262,14 +405,15 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       if (cmd.prefix() != null) {
          row.child(UIComponents.label(Component.literal(cmd.prefix()).withStyle(ChatFormatting.BLUE)).carpetGUI$horizontalSizing(Sizing.fill(12)));
          String translatedName = cmd.ruleName();
-         RuleData ruleData = (RuleData)CarpetGUIClient.cachedCompleteRules.get(cmd.ruleName());
-         if (ruleData != null) {
+         RuleData ruleData = findRuleData(cmd);
+         if (ruleData != null && ruleData.localName != null && !ruleData.localName.isEmpty()) {
             translatedName = ruleData.localName;
          }
 
          String displayName = ScreenUtils.truncateWithEllipsis(translatedName, Minecraft.getInstance().font, 150);
-         UIComponent nameLabel = UIComponents.label(Component.literal(displayName)).color(cmd.locked() ? Color.ofArgb(-10496) : Color.WHITE).carpetGUI$horizontalSizing(Sizing.fill(50));
-         String defaultHint = cmd.locked() ? Component.translatable("gui.tip.default").getString() : "";
+         UIComponent nameLabel = UIComponents.label(Component.literal(displayName)).color(cmd.locked() || cmd.removeDefault() ? Color.ofArgb(-10496) : Color.WHITE).carpetGUI$horizontalSizing(Sizing.fill(50));
+         String defaultHint = cmd.removeDefault() ? Component.translatable("gui.tip.remove_default").getString()
+               : cmd.locked() ? Component.translatable("gui.tip.default").getString() : "";
          nameLabel.tooltip(Component.literal(defaultHint + translatedName));
          row.child(nameLabel);
          box = UIComponents.textBox(Sizing.fill(30));
@@ -283,9 +427,23 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       box.text(text);
       valueBoxes.add(box);
       row.child(box);
+      TextBoxComponent capturedBox = box;
       FlowLayout delRow = ScreenUtils.buildSpriteToggle(ScreenUtils.NO, 10, 11, (wrapper) -> {
-         this.currentGroup.commands().remove(cmd);
-         this.leftContent.removeChild(row);
+         if (this.currentGroup == null) {
+            return;
+         }
+         // Capture the row index from its textbox, fold pending edits in, then
+         // rebuild every row: removing only the UI row left currentBoxes longer
+         // than commands, so later saves/executes read the wrong box per command.
+         int index = this.currentBoxes.indexOf(capturedBox);
+         this.syncBoxesToCommands();
+         if (index >= 0 && index < this.currentGroup.commands().size()) {
+            this.currentGroup.commands().remove(index);
+         } else {
+            this.currentGroup.commands().remove(cmd);
+         }
+         this.rebuildLeftPanel();
+         this.saveCurrent();
       });
       delRow.sizing(Sizing.fixed(12), Sizing.fixed(10)).carpetGUI$positioning(Positioning.relative(100, 0));
       row.child(delRow);
@@ -293,13 +451,41 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private void setGroup(RuleGroup group) {
-      this.currentGroup = group;
-      this.leftContent.clearChildren();
-      this.currentBoxes = new ArrayList();
-
-      for(RuleCommand cmd : group.commands()) {
-         this.leftContent.child(this.buildRow(cmd, this.currentBoxes));
+      if (group == null) {
+         return;
       }
+      if (this.currentGroup != null && !this.currentGroup.name().equals(group.name())) {
+         // Persist pending textbox edits of the group we are leaving.
+         this.saveCurrent();
+      }
+      this.currentGroup = mutableCopy(group);
+      this.rebuildLeftPanel();
+   }
 
+   /**
+    * Finds the cached rule for a command, matching on manager + name so two
+    * managers exposing the same rule name do not cross-wire. Falls back to a
+    * name-only match only when it is unambiguous.
+    */
+   private static RuleData findRuleData(RuleCommand cmd) {
+      if (cmd.ruleName() == null) {
+         return null;
+      }
+      RuleData nameOnly = null;
+      int nameMatches = 0;
+      for (RuleData rule : CarpetGUIClient.cachedCompleteRules.values()) {
+         if (rule == null || !cmd.ruleName().equals(rule.name)) {
+            continue;
+         }
+         nameMatches++;
+         nameOnly = rule;
+         boolean managerMatches = "gamerule".equals(cmd.prefix())
+               ? rule.isGamerule
+               : cmd.prefix() != null && cmd.prefix().equalsIgnoreCase(rule.manager);
+         if (managerMatches) {
+            return rule;
+         }
+      }
+      return nameMatches == 1 ? nameOnly : null;
    }
 }

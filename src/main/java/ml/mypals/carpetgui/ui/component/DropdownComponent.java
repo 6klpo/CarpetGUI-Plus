@@ -42,10 +42,17 @@ public class DropdownComponent extends FlowLayout {
    public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
       super.carpetGUI$draw(graphics, mouseX, mouseY, partialTicks, delta);
       if (this.closeWhenNotHovered && !this.carpetGUI$isInBoundingBox((double)mouseX, (double)mouseY)) {
-         this.queue(() -> {
-            this.closeWhenNotHovered(false);
-            this.parent.removeChild(this);
-         });
+         // Clear the flag before queueing so draw does not queue the same
+         // removal every frame until the queue drains.
+         this.closeWhenNotHovered(false);
+         ParentUIComponent parent = this.parent;
+         if (parent != null) {
+            this.queue(() -> {
+               if (this.parent == parent) {
+                  parent.removeChild(this);
+               }
+            });
+         }
       }
    }
 
@@ -68,10 +75,15 @@ public class DropdownComponent extends FlowLayout {
 
    public FlowLayout removeChild(UIComponent child) {
       if (child == this.entries) {
-         this.queue(() -> {
-            this.closeWhenNotHovered(false);
-            this.parent.removeChild(this);
-         });
+         this.closeWhenNotHovered(false);
+         ParentUIComponent parent = this.parent;
+         if (parent != null) {
+            this.queue(() -> {
+               if (this.parent == parent) {
+                  parent.removeChild(this);
+               }
+            });
+         }
       }
 
       return super.removeChild(child);
@@ -99,12 +111,17 @@ public class DropdownComponent extends FlowLayout {
       }
 
       public void setWidth(int width) {
-         this.width = width;
+         this.width = Math.max(0, width);
       }
 
       public boolean carpetGUI$onMouseDown(MouseButtonEvent click, boolean doubled) {
+         if (click.button() != 0) {
+            return super.carpetGUI$onMouseDown(click, doubled);
+         }
          super.carpetGUI$onMouseDown(click, doubled);
-         this.onClick.accept(this.parentDropdown);
+         if (this.onClick != null) {
+            this.onClick.accept(this.parentDropdown);
+         }
          this.playInteractionSound();
          return true;
       }

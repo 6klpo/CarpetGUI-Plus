@@ -41,6 +41,21 @@ public class CarpetGUIConfigManager {
    public static final int MIN_INPUT_WIDTH = 30;
    public static final int MAX_INPUT_WIDTH = 80;
    public static int inputWidth = DEFAULT_INPUT_WIDTH;
+   /** Max characters kept per search-history entry (read and write both enforce it). */
+   public static final int MAX_SEARCH_TERM_LENGTH = 100;
+   /** Serializes config-file read/modify/write cycles (search history, UI config, seed merge). */
+   private static final Object FILE_LOCK = new Object();
+   /**
+    * Machine translation of untranslated rules. On by default; set
+    * {@code autoTranslate=false} in ui.properties to turn it off.
+    */
+   public static volatile boolean autoTranslate = true;
+   /**
+    * Language rule names/descriptions are requested in. Defaults to Simplified
+    * Chinese; set {@code ruleLanguage=en_us} in ui.properties to keep English.
+    * (The gui.* interface text itself follows the game language as usual.)
+    */
+   public static volatile String ruleLanguage = "zh_cn";
 
    public static void initializeConfig() {
       try {
@@ -72,17 +87,29 @@ public class CarpetGUIConfigManager {
          }
          Path seedTarget = translationsDir.resolve("zh_cn.json");
          // T14: old logic skipped copying when the file existed, so users with an older
-         // empty/stale seed never received new built-in translations. Merge instead:
-         // add every key from the jar seed that is missing in the config file, keeping
-         // user-edited and machine-translated entries untouched.
+         // empty/stale seed never received new built-in translations. Merge instead,
+         // but remember which seed keys were already offered in a marker file
+         // (.seeded-keys): a built-in entry the user deliberately deleted from
+         // zh_cn.json must not be re-added on every launch, while genuinely new
+         // seed keys from an update still merge in. Deleting zh_cn.json entirely
+         // resets it from the seed. User-edited and machine-translated entries
+         // are never touched.
+         Path seededMarker = translationsDir.resolve(".seeded-keys");
+         synchronized (FILE_LOCK) {
          try (java.io.InputStream seedStream = CarpetGUIConfigManager.class
                  .getResourceAsStream("/assets/carpetguiplus/translations_seed_zh_cn.json")) {
             if (seedStream != null) {
                String seedJson = new String(seedStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
                com.google.gson.JsonObject seed = CarpetGUI.GSON.fromJson(seedJson, com.google.gson.JsonObject.class);
                if (seed != null) {
+                  boolean targetExisted = Files.exists(seedTarget);
+                  java.util.Set<String> alreadySeeded = new java.util.HashSet<>();
+                  if (targetExisted && Files.exists(seededMarker)) {
+                     alreadySeeded.addAll(Files.readAllLines(seededMarker,
+                             java.nio.charset.StandardCharsets.UTF_8));
+                  }
                   com.google.gson.JsonObject target = new com.google.gson.JsonObject();
-                  if (Files.exists(seedTarget)) {
+                  if (targetExisted) {
                      try {
                         com.google.gson.JsonObject existing = CarpetGUI.GSON.fromJson(
                                 Files.readString(seedTarget, java.nio.charset.StandardCharsets.UTF_8),
@@ -94,24 +121,42 @@ public class CarpetGUIConfigManager {
                         // Corrupt config: back it up, then rebuild from seed.
                         Files.copy(seedTarget, seedTarget.resolveSibling("zh_cn.json.corrupt-"
                                 + System.currentTimeMillis()), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        alreadySeeded.clear();
                      }
                   }
                   int added = 0;
                   for (Map.Entry<String, com.google.gson.JsonElement> e : seed.entrySet()) {
-                     if (!target.has(e.getKey())) {
+                     if (!target.has(e.getKey()) && !alreadySeeded.contains(e.getKey())) {
                         target.add(e.getKey(), e.getValue());
                         added++;
                      }
                   }
-                  if (added > 0 || !Files.exists(seedTarget)) {
-                     Files.writeString(seedTarget, CarpetGUI.GSON.toJson(target),
-                             java.nio.charset.StandardCharsets.UTF_8);
+                  if (added > 0 || !targetExisted) {
+                     Path tmp = Files.createTempFile(translationsDir, "zh_cn.json.", ".tmp");
+                     try {
+                        Files.writeString(tmp, CarpetGUI.GSON.toJson(target),
+                                java.nio.charset.StandardCharsets.UTF_8);
+                        try {
+                           Files.move(tmp, seedTarget, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                                   java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        } catch (IOException atomicUnsupported) {
+                           Files.move(tmp, seedTarget, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        }
+                     } finally {
+                        Files.deleteIfExists(tmp);
+                     }
                      if (added > 0) {
                         CarpetGUI.LOGGER.info("Merged {} built-in translation(s) into config seed", added);
                      }
                   }
+                  // Record every seed key offered so far (including ones the user
+                  // has since deleted) so deletions stick across launches.
+                  java.util.Set<String> offered = new java.util.TreeSet<>(alreadySeeded);
+                  offered.addAll(seed.keySet());
+                  Files.write(seededMarker, offered, java.nio.charset.StandardCharsets.UTF_8);
                }
             }
+         }
          }
       } catch (IOException e) {
          CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
@@ -120,7 +165,7 @@ public class CarpetGUIConfigManager {
       loadUiConfig();
    }
 
-   public static void loadUiConfig() {
+   private static Properties readUiProperties() {
       Properties props = new Properties();
       if (Files.exists(UI_CONFIG_FILE, new LinkOption[0])) {
          try (Reader reader = Files.newBufferedReader(UI_CONFIG_FILE)) {
@@ -129,34 +174,92 @@ public class CarpetGUIConfigManager {
             CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
          }
       }
+      return props;
+   }
 
-      menuWidth = clamp(readInt(props, "menuWidth", DEFAULT_MENU_SIZE), MIN_MENU_SIZE, DEFAULT_MENU_SIZE);
-      menuHeight = clamp(readInt(props, "menuHeight", DEFAULT_MENU_SIZE), MIN_MENU_SIZE, DEFAULT_MENU_SIZE);
-      categoryPanelWidth = clamp(readInt(props, "categoryPanelWidth", DEFAULT_CATEGORY_PANEL_WIDTH), MIN_CATEGORY_PANEL_WIDTH, MAX_CATEGORY_PANEL_WIDTH);
-      setUiScale(readInt(props, "uiScale", DEFAULT_UI_SCALE));
-      inputWidth = clamp(readInt(props, "inputWidth", DEFAULT_INPUT_WIDTH), MIN_INPUT_WIDTH, MAX_INPUT_WIDTH);
+   public static void loadUiConfig() {
+      synchronized (FILE_LOCK) {
+         Properties props = readUiProperties();
+         menuWidth = clamp(readInt(props, "menuWidth", DEFAULT_MENU_SIZE), MIN_MENU_SIZE, DEFAULT_MENU_SIZE);
+         menuHeight = clamp(readInt(props, "menuHeight", DEFAULT_MENU_SIZE), MIN_MENU_SIZE, DEFAULT_MENU_SIZE);
+         categoryPanelWidth = clamp(readInt(props, "categoryPanelWidth", DEFAULT_CATEGORY_PANEL_WIDTH), MIN_CATEGORY_PANEL_WIDTH, MAX_CATEGORY_PANEL_WIDTH);
+         setUiScale(readInt(props, "uiScale", DEFAULT_UI_SCALE));
+         inputWidth = clamp(readInt(props, "inputWidth", DEFAULT_INPUT_WIDTH), MIN_INPUT_WIDTH, MAX_INPUT_WIDTH);
+         autoTranslate = readBoolean(props, "autoTranslate", true);
+         ruleLanguage = normalizeRuleLanguage(props.getProperty("ruleLanguage"));
+      }
+   }
+
+   private static boolean readBoolean(Properties props, String key, boolean fallback) {
+      String value = props.getProperty(key);
+      if (value == null) {
+         return fallback;
+      }
+      value = value.trim();
+      if (value.equalsIgnoreCase("true")) {
+         return true;
+      }
+      if (value.equalsIgnoreCase("false")) {
+         return false;
+      }
+      return fallback;
+   }
+
+   /** Only plain locale ids are accepted; anything else defaults to zh_cn. */
+   private static String normalizeRuleLanguage(String value) {
+      if (value == null) {
+         return "zh_cn";
+      }
+      String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
+      return normalized.matches("[a-z]{2,3}(_[a-z]{2})?") ? normalized : "zh_cn";
+   }
+
+   /**
+    * Re-reads ui.properties so toggling {@code autoTranslate=false} takes
+    * effect without a restart. Cheap: called once per rules packet.
+    */
+   public static boolean isAutoTranslateEnabled() {
+      synchronized (FILE_LOCK) {
+         autoTranslate = readBoolean(readUiProperties(), "autoTranslate", true);
+         return autoTranslate;
+      }
+   }
+
+   /** Rule display language (default zh_cn; a manually set en_us is kept as-is). */
+   public static String getRuleLanguage() {
+      synchronized (FILE_LOCK) {
+         ruleLanguage = normalizeRuleLanguage(readUiProperties().getProperty("ruleLanguage"));
+         return ruleLanguage;
+      }
    }
 
    public static void saveUiConfig() {
-      Properties props = new Properties();
-      props.setProperty("menuWidth", String.valueOf(menuWidth));
-      props.setProperty("menuHeight", String.valueOf(menuHeight));
-      props.setProperty("categoryPanelWidth", String.valueOf(categoryPanelWidth));
-      props.setProperty("uiScale", String.valueOf(uiScale));
-      props.setProperty("inputWidth", String.valueOf(inputWidth));
+      synchronized (FILE_LOCK) {
+         // Start from the existing file so hand-added keys (autoTranslate,
+         // ruleLanguage, ...) survive a UI-settings save.
+         Properties props = readUiProperties();
+         props.setProperty("menuWidth", String.valueOf(menuWidth));
+         props.setProperty("menuHeight", String.valueOf(menuHeight));
+         props.setProperty("categoryPanelWidth", String.valueOf(categoryPanelWidth));
+         props.setProperty("uiScale", String.valueOf(uiScale));
+         props.setProperty("inputWidth", String.valueOf(inputWidth));
+         props.setProperty("autoTranslate", String.valueOf(autoTranslate));
+         props.setProperty("ruleLanguage", ruleLanguage);
 
-      try {
-         if (!Files.exists(CarpetGUI_DIR, new LinkOption[0])) {
-            Files.createDirectories(CarpetGUI_DIR);
-         }
+         try {
+            if (!Files.exists(CarpetGUI_DIR, new LinkOption[0])) {
+               Files.createDirectories(CarpetGUI_DIR);
+            }
 
-         try (Writer writer = Files.newBufferedWriter(UI_CONFIG_FILE)) {
-            props.store(writer, "CarpetGUI UI Configuration (sizes are percentages)");
+            try (Writer writer = Files.newBufferedWriter(UI_CONFIG_FILE)) {
+               props.store(writer, "CarpetGUI UI Configuration (sizes are percentages; "
+                       + "autoTranslate=false disables machine translation, "
+                       + "ruleLanguage sets the rule display language, default zh_cn)");
+            }
+         } catch (IOException e) {
+            CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
          }
-      } catch (IOException e) {
-         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
       }
-
    }
 
    // Setters only update memory; callers save once the user is done (e.g. slider released).
@@ -287,36 +390,72 @@ public class CarpetGUIConfigManager {
       }
    }
 
-   public static List<String> readSearchHistory() {
-      try {
-         if (Files.exists(SEARCH_HISTORY_FILE, new LinkOption[0])) {
-            return (List)Files.readAllLines(SEARCH_HISTORY_FILE).stream()
-                    .map(String::trim)
-                    .filter((line) -> !line.isEmpty() && !line.equals("# CarpetGUI Plus Search History (most recent first)"))
-                    .collect(Collectors.toList());
-         }
-      } catch (IOException e) {
-         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
-      }
+   private static final String SEARCH_HISTORY_HEADER = "# CarpetGUI Plus Search History (most recent first)";
 
-      return new ArrayList();
+   /**
+    * Normalizes one search term: line breaks/control characters become spaces,
+    * surrounding whitespace is trimmed and the term is capped at
+    * {@link #MAX_SEARCH_TERM_LENGTH} characters. Returns null for empty terms
+    * and for the file header line.
+    */
+   private static String sanitizeSearchTerm(String term) {
+      if (term == null) {
+         return null;
+      }
+      String cleaned = term.replaceAll("[\\r\\n\\t\\p{Cntrl}]+", " ").trim();
+      if (cleaned.isEmpty() || cleaned.equals(SEARCH_HISTORY_HEADER)) {
+         return null;
+      }
+      return cleaned.length() > MAX_SEARCH_TERM_LENGTH
+              ? cleaned.substring(0, MAX_SEARCH_TERM_LENGTH).trim() : cleaned;
+   }
+
+   /** Sanitizes, de-duplicates (case-insensitive, first wins) and caps a history list. */
+   private static List<String> sanitizeSearchHistory(List<String> history) {
+      List<String> result = new ArrayList<>();
+      java.util.Set<String> seen = new java.util.HashSet<>();
+      if (history != null) {
+         for (String term : history) {
+            String cleaned = sanitizeSearchTerm(term);
+            if (cleaned != null && seen.add(cleaned.toLowerCase(java.util.Locale.ROOT))) {
+               result.add(cleaned);
+               if (result.size() >= MAX_SEARCH_HISTORY) {
+                  break;
+               }
+            }
+         }
+      }
+      return result;
+   }
+
+   public static List<String> readSearchHistory() {
+      synchronized (FILE_LOCK) {
+         try {
+            if (Files.exists(SEARCH_HISTORY_FILE, new LinkOption[0])) {
+               return sanitizeSearchHistory(Files.readAllLines(SEARCH_HISTORY_FILE));
+            }
+         } catch (IOException e) {
+            CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
+         }
+         return new ArrayList<>();
+      }
    }
 
    public static void writeSearchHistory(List<String> history) {
-      try {
-         if (!Files.exists(CarpetGUI_DIR, new LinkOption[0])) {
-            Files.createDirectories(CarpetGUI_DIR);
-         }
+      synchronized (FILE_LOCK) {
+         try {
+            if (!Files.exists(CarpetGUI_DIR, new LinkOption[0])) {
+               Files.createDirectories(CarpetGUI_DIR);
+            }
 
-         List<String> content = new ArrayList();
-         content.add("# CarpetGUI Plus Search History (most recent first)\n");
-         if (history != null) {
-            content.addAll(history);
-         }
+            List<String> content = new ArrayList<>();
+            content.add(SEARCH_HISTORY_HEADER);
+            content.addAll(sanitizeSearchHistory(history));
 
-         Files.write(SEARCH_HISTORY_FILE, content);
-      } catch (IOException e) {
-         CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
+            Files.write(SEARCH_HISTORY_FILE, content);
+         } catch (IOException e) {
+            CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
+         }
       }
    }
 
@@ -327,12 +466,14 @@ public class CarpetGUIConfigManager {
     * so backspacing does not pollute the history with partial words.
     */
    public static List<String> recordSearchHistory(String query) {
+      // Whole read/modify/write cycle under one lock (read/write re-enter it).
+      synchronized (FILE_LOCK) {
       List<String> history = readSearchHistory();
-      if (query == null || query.trim().isEmpty()) {
+      String term = sanitizeSearchTerm(query);
+      if (term == null) {
          return history;
       }
 
-      String term = query.trim();
       String lowerTerm = term.toLowerCase(java.util.Locale.ROOT);
       for (String existing : history) {
          String lowerExisting = existing.toLowerCase(java.util.Locale.ROOT);
@@ -351,6 +492,7 @@ public class CarpetGUIConfigManager {
       }
       writeSearchHistory(history);
       return history;
+      }
    }
 
    public static void clearSearchHistory() {

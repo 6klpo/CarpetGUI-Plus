@@ -3,7 +3,6 @@ package ml.mypals.carpetgui.mixin;
 //? if <1.21.11 {
 
 /*import ml.mypals.carpetgui.settings.GamerulesDefaultValueSorter;
-import net.minecraft.client.Minecraft;
 import net.minecraft.world.level.GameRules;
 import org.jetbrains.annotations.NotNull;
 import org.spongepowered.asm.mixin.Mixin;
@@ -49,9 +48,12 @@ public class GamerulesMixin {
     }
 }
 *///?} else {
-import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.gamerules.GameRules;
 import org.spongepowered.asm.mixin.Mixin;
-@Mixin(Minecraft.class)
+// Empty stub on >=1.21.11. The target must be a common class: this mixin is
+// in the common list (the <1.21.11 implementation runs on dedicated
+// servers), so targeting the client-only Minecraft class crashed servers.
+@Mixin(GameRules.class)
 public class GamerulesMixin {
 }
 //?}

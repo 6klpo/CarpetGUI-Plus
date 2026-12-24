@@ -47,12 +47,16 @@ public class Observable<T> {
    }
 
    public void observe(Consumer<T> observer) {
-      this.observers.add(observer);
+      if (observer != null && !this.observers.contains(observer)) {
+         this.observers.add(observer);
+      }
    }
 
    protected void notifyObservers(T value) {
-      for(Consumer<T> observer : this.observers) {
-         observer.accept(value);
+      for(Consumer<T> observer : new ArrayList<>(this.observers)) {
+         if (observer != null) {
+            observer.accept(value);
+         }
       }
 
    }

@@ -55,7 +55,7 @@ public class LabelComponent extends BaseUIComponent {
       *///?} else {
       this.textClickHandler = (style) -> style != null && OwoUIGraphics.utilityScreen().handleTextClick(style, Minecraft.getInstance().gui.screen());
       //?}
-      this.text = text;
+      this.text = text == null ? Component.empty() : text;
       this.wrappedText = new ArrayList<>();
       this.shadow = false;
       this.maxWidth = Integer.MAX_VALUE;
@@ -63,7 +63,7 @@ public class LabelComponent extends BaseUIComponent {
    }
 
    public LabelComponent text(Component text) {
-      this.text = text;
+      this.text = text == null ? Component.empty() : text;
       this.notifyParentIfMounted();
       return this;
    }
@@ -73,7 +73,7 @@ public class LabelComponent extends BaseUIComponent {
    }
 
    public LabelComponent maxWidth(int maxWidth) {
-      this.maxWidth = maxWidth;
+      this.maxWidth = Math.max(1, maxWidth);
       this.notifyParentIfMounted();
       return this;
    }
@@ -92,7 +92,7 @@ public class LabelComponent extends BaseUIComponent {
    }
 
    public LabelComponent color(Color color) {
-      this.color.set(color);
+      this.color.set(color == null ? Color.WHITE : color);
       return this;
    }
 
@@ -119,7 +119,7 @@ public class LabelComponent extends BaseUIComponent {
    }
 
    public LabelComponent lineHeight(int lineHeight) {
-      this.lineHeight.set(lineHeight);
+      this.lineHeight.set(Math.max(1, lineHeight));
       return this;
    }
 
@@ -128,7 +128,7 @@ public class LabelComponent extends BaseUIComponent {
    }
 
    public LabelComponent lineSpacing(int lineSpacing) {
-      this.lineSpacing.set(lineSpacing);
+      this.lineSpacing.set(Math.max(0, lineSpacing));
       return this;
    }
 
@@ -146,21 +146,27 @@ public class LabelComponent extends BaseUIComponent {
    }
 
    protected int determineHorizontalContentSize(Sizing sizing) {
-      int widestText = 0;
-
-      for(FormattedCharSequence line : this.wrappedText) {
-         int width = this.textRenderer.width(line);
-         if (width > widestText) {
-            widestText = width;
+      // Iterative with a hard bound: a single unbreakable word wider than
+      // maxWidth stays wider than maxWidth after wrapping, so the previous
+      // recursive re-wrap never terminated for such text.
+      for (int attempt = 0; attempt < 2; attempt++) {
+         int widestText = 0;
+         for(FormattedCharSequence line : this.wrappedText) {
+            int width = this.textRenderer.width(line);
+            if (width > widestText) {
+               widestText = width;
+            }
+         }
+         if (widestText <= this.maxWidth) {
+            return widestText;
+         }
+         if (attempt == 0) {
+            this.wrapLines();
+         } else {
+            return this.maxWidth;
          }
       }
-
-      if (widestText > this.maxWidth) {
-         this.wrapLines();
-         return this.determineHorizontalContentSize(sizing);
-      } else {
-         return widestText;
-      }
+      return this.maxWidth;
    }
 
    protected int determineVerticalContentSize(Sizing sizing) {
@@ -174,22 +180,30 @@ public class LabelComponent extends BaseUIComponent {
    }
 
    private void wrapLines() {
-      this.wrappedText = this.textRenderer.split(this.text, ((Sizing)this.horizontalSizing.get()).isContent() ? this.maxWidth : this.width);
+      int wrapWidth = ((Sizing)this.horizontalSizing.get()).isContent() ? this.maxWidth : this.width;
+      this.wrappedText = this.textRenderer.split(this.text == null ? Component.empty() : this.text, Math.max(1, wrapWidth));
    }
 
    protected int textHeight() {
-      return this.wrappedText.size() * (this.lineHeight() + this.lineSpacing()) - this.lineSpacing();
+      if (this.wrappedText.isEmpty()) {
+         return 0;
+      }
+      return Math.max(0, this.wrappedText.size() * (this.lineHeight() + this.lineSpacing()) - this.lineSpacing());
    }
 
 
    public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
-      graphics.push().translate(0.0F, 1.0F / (float)Minecraft.getInstance().getWindow().getGuiScale());
+      graphics.push();
+      try {
+      graphics.translate(0.0F, 1.0F / (float)Minecraft.getInstance().getWindow().getGuiScale());
       //? if <26.1 {
       /*this.drawText((renderX, renderY, text, shadow, color) -> graphics.drawString(Minecraft.getInstance().font, text, renderX, renderY, color.argb(), shadow));
       *///?} else {
       this.drawText((renderX, renderY, text, shadow, color) -> graphics.text(Minecraft.getInstance().font, text, renderX, renderY, color.argb(), shadow));
       //?}
-      graphics.pop();
+      } finally {
+         graphics.pop();
+      }
    }
 
    protected void drawText(LabelDrawFunction goodFunction) {
@@ -246,7 +260,11 @@ public class LabelComponent extends BaseUIComponent {
    }
 
    public boolean carpetGUI$onMouseDown(MouseButtonEvent click, boolean doubled) {
-      return (Boolean)this.textClickHandler.apply(this.styleAt((int)click.x(), (int)click.y())) | super.carpetGUI$onMouseDown(click, doubled);
+      if (click.button() == 0 && this.textClickHandler != null
+            && Boolean.TRUE.equals(this.textClickHandler.apply(this.styleAt((int)click.x(), (int)click.y())))) {
+         return true;
+      }
+      return super.carpetGUI$onMouseDown(click, doubled);
    }
 
    //? if >=1.21.11 {
@@ -258,7 +276,7 @@ public class LabelComponent extends BaseUIComponent {
    //?} else {
    /*protected @Nullable Style styleAt(int mouseX, int mouseY) {
       if (this.wrappedText.isEmpty()) return null;
-      int lineIndex = Math.min(mouseY / (this.lineHeight() + this.lineSpacing()), this.wrappedText.size() - 1);
+      int lineIndex = Math.min(mouseY / Math.max(1, this.lineHeight() + this.lineSpacing()), this.wrappedText.size() - 1);
       if (lineIndex < 0 || lineIndex >= this.wrappedText.size()) return null;
       return this.textRenderer.getSplitter().componentStyleAtWidth(this.wrappedText.get(lineIndex), mouseX);
    }

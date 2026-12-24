@@ -56,7 +56,6 @@ import net.minecraft.client.input.KeyEvent;
 import com.mojang.blaze3d.platform.InputConstants;
 //?}
 import net.minecraft.ChatFormatting;
-import net.minecraft.Util;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -167,6 +166,10 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.searchBox.setMaxLength(100);
       this.searchBox.onChanged().subscribe(this::onSearch);
       this.searchBox.carpetGUI$focusGained().subscribe((FocusGained)(source) -> this.onSearch(this.searchBox.getValue()));
+      // History is recorded when the search is "committed" (focus lost,
+      // Enter, screen closed, history chip clicked), not on every debounced
+      // remount while typing, so half-typed prefixes never enter history.
+      this.searchBox.carpetGUI$focusLost().subscribe((FocusLost)() -> this.commitSearchHistory());
       searchRow.child(this.searchBox);
       leftPanel.child(searchRow);
       this.searchHistoryRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
@@ -210,12 +213,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       exportBar.padding(Insets.of(4, 4, 2, 2));
       exportBar.child(ScreenUtils.btn(Component.translatable("gui.category.export"), Sizing.fill(50), Sizing.content(), this::exportModifiedRules));
       exportBar.child(ScreenUtils.btn(Component.translatable("gui.rulegroups.file"), Sizing.fill(50), Sizing.content(), () ->
-              //? if >=26.3 {
-              com.mojang.blaze3d.Blaze3D.openPath(RuleGroupLoader.GROUPS_DIR)
-              //?} else {
-              /*Util.getPlatform().openFile(RuleGroupLoader.GROUPS_DIR.toFile())
-              *///?}
-      ));
+              ScreenUtils.openFolder(RuleGroupLoader.GROUPS_DIR)));
       rightPanel.child(exportBar);
       ((FlowLayout)master.getValue()).child(leftPanel);
       ((FlowLayout)master.getValue()).child(rightPanel);
@@ -245,6 +243,11 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
          ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
          return true;
       }
+      // Enter / keypad Enter in the search box commits the query to history.
+      if ((keyCode == 257 || keyCode == 335) && this.isSearchFocused()) {
+         this.commitSearchHistory();
+         return true;
+      }
       return super.keyPressed(keyCode, scanCode, modifiers);
    }
    *///?} else {
@@ -252,6 +255,12 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    public boolean keyPressed(KeyEvent input) {
       if (input.hasControlDown() && input.key() == InputConstants.KEY_S) {
          ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
+         return true;
+      }
+      // Enter / keypad Enter in the search box commits the query to history.
+      if ((input.key() == InputConstants.KEY_RETURN || input.key() == InputConstants.KEY_NUMPADENTER)
+              && this.isSearchFocused()) {
+         this.commitSearchHistory();
          return true;
       }
       return super.keyPressed(input);
@@ -310,11 +319,28 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
             String prefix = rule.isGamerule ? "gamerule" : rule.manager;
             return new RuleCommand(-1, prefix, rule.name, rule.value, CarpetGUIClient.defaultRules.contains(rule.name), true);
          }).toList();
-         Path path = RuleGroupLoader.GROUPS_DIR.resolve(groupName + ".txt");
+         Path path = RuleGroupLoader.resolveGroupFile(groupName);
+         Minecraft mc = Minecraft.getInstance();
+         if (path == null) {
+            if (mc.player != null) {
+               //? if <26.1 {
+               /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.invalid_name").withStyle(ChatFormatting.RED), true);
+               *///?} else {
+               mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.invalid_name").withStyle(ChatFormatting.RED));
+               //?}
+            }
+            return;
+         }
          RuleGroup group = new RuleGroup(groupName, path, commands);
          boolean success = RuleGroupLoader.save(group);
          if (success) {
             Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.RESPAWN_ANCHOR_CHARGE, 5.0F));
+         } else if (mc.player != null) {
+            //? if <26.1 {
+            /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.save_failed").withStyle(ChatFormatting.RED), true);
+            *///?} else {
+            mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.save_failed").withStyle(ChatFormatting.RED));
+            //?}
          }
 
       }
@@ -331,6 +357,35 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       // Keep the scroll position while refining a query; start from the top otherwise.
       this.searchDebounceKeepScroll = !input.isEmpty() && !this.lastQuery.isEmpty();
       this.searchDebounceTicks = SEARCH_DEBOUNCE_TICKS;
+   }
+
+   /**
+    * Records the current search-box text into history. Called only at
+    * commit points (focus lost, Enter, screen removed, history chip
+    * clicked), never while typing, so intermediate prefixes are not
+    * recorded. Repeated commits of the same text are ignored.
+    */
+   private void commitSearchHistory() {
+      if (this.searchBox == null) {
+         return;
+      }
+      String query = this.searchBox.getValue();
+      if (query.trim().isEmpty()) {
+         this.lastRecordedQuery = "";
+         return;
+      }
+      if (Objects.equals(query, this.lastRecordedQuery)) {
+         return;
+      }
+      this.lastRecordedQuery = query;
+      CarpetGUIConfigManager.recordSearchHistory(query);
+      this.rebuildSearchHistory();
+   }
+
+   private boolean isSearchFocused() {
+      return this.uiAdapter != null && this.searchBox != null
+              && this.uiAdapter.rootComponent.carpetGUI$focusHandler() != null
+              && this.uiAdapter.rootComponent.carpetGUI$focusHandler().focused() == this.searchBox;
    }
 
    /** Rebuilds the search-history chip row under the search box (click a chip to refill). */
@@ -367,7 +422,10 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       clear.child(clearLabel);
       clear.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
          CarpetGUIConfigManager.clearSearchHistory();
-         this.lastRecordedQuery = "";
+         // Remember the text still in the box as "already recorded" so the
+         // next commit point (focus lost / screen close) does not instantly
+         // re-add the very history the user just cleared.
+         this.lastRecordedQuery = this.searchBox == null ? "" : this.searchBox.getValue();
          this.rebuildSearchHistory();
          return true;
       });
@@ -388,6 +446,9 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       chip.carpetGUI$tooltip(Component.literal(term));
       chip.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
          this.searchBox.setValue(term);
+         // Re-using a history term counts as a fresh search: move it to the
+         // front of the history.
+         this.commitSearchHistory();
          this.onSearch(term);
          Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
          return true;
@@ -432,17 +493,20 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.remountRules(false);
    }
    private void remountRules(boolean keepScroll) {
+      // Rows are about to be replaced; an open dropdown/scrim anchored to the
+      // old rows would otherwise linger on the root and block clicks.
+      RuleWidget.closeActiveDropdown();
       this.searchDebounceTicks = 0;
       double roffset = this.rulesScroll.scrollOffset();
       int rmax = this.rulesScroll.maxScroll();
       this.lastRuleListScroll = keepScroll && rmax != 0 ? roffset / (double)rmax : (double)0.0F;
       String query = this.searchBox.getValue();
       this.lastQuery = query;
-      if (!query.trim().isEmpty() && !Objects.equals(query, this.lastRecordedQuery)) {
-         this.lastRecordedQuery = query;
-         CarpetGUIConfigManager.recordSearchHistory(query);
-         this.rebuildSearchHistory();
-      }
+      // No history recording here: remountRules also runs mid-typing (after
+      // the short debounce), which used to record half-typed prefixes.
+      // commitSearchHistory() handles recording at commit points instead;
+      // the prefix coalescing in CarpetGUIConfigManager stays as a safety
+      // net for queries committed in stages.
       Predicate<RuleData> visible = this.filterPredicate(query);
       if (!query.isEmpty()) {
          String lowerQuery = query.toLowerCase(Locale.ROOT);
@@ -504,6 +568,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       return this.searchIndex.computeIfAbsent(rule, (r) -> {
          StringBuilder sb = new StringBuilder(128);
          appendSearchPart(sb, r.name);
+         appendSearchPart(sb, r.manager);
          appendSearchPart(sb, r.localName);
          appendSearchPart(sb, r.description);
          appendSearchPart(sb, r.localDescription);
@@ -592,7 +657,19 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
 
    private void rebuildCategoriesList() {
       // Drop filters this server doesn't know, otherwise the list would be stuck empty.
-      activeFilters.removeIf((f) -> !f.startsWith(CATEGORY_FILTER_PREFIX) && !f.startsWith(MANAGER_FILTER_PREFIX) && !CarpetGUIClient.cachedCategories.contains(f));
+      activeFilters.removeIf((f) -> {
+         if (f.startsWith(MANAGER_FILTER_PREFIX)) {
+            String manager = f.substring(MANAGER_FILTER_PREFIX.length());
+            return CarpetGUIClient.cachedCompleteRules.values().stream()
+                  .noneMatch((r) -> manager.equals(r.isGamerule ? "gamerule" : r.manager));
+         }
+         if (f.startsWith(CATEGORY_FILTER_PREFIX)) {
+            String categoryId = f.substring(CATEGORY_FILTER_PREFIX.length());
+            return CarpetGUIClient.cachedCompleteRules.values().stream()
+                  .noneMatch((r) -> r.categories.stream().anyMatch((e) -> Objects.equals(e.getKey(), categoryId)));
+         }
+         return !CarpetGUIClient.cachedCategories.contains(f);
+      });
       this.categoryRows.clear();
       this.categoryMarks.clear();
       this.updateTranslationHint();
@@ -628,6 +705,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
 
    /** Shows only the active tab's rows and recolors the tab strip. */
    private void applyCategoryTab() {
+      RuleWidget.closeActiveDropdown();
       java.util.List<UIComponent> rows = this.activeCategoryTab == 1 ? this.rowsGameplay
               : this.activeCategoryTab == 2 ? this.rowsManagers : this.rowsFunctions;
       this.categoriesListLayout.clearChildren();
@@ -688,10 +766,12 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private RuleWidget getRuleWidget(RuleData rule) {
-      RuleWidget widget = this.ruleWidgets.get(rule.name);
+      // Same rule name under different managers must not share a widget.
+      String key = (rule.isGamerule ? "gamerule" : String.valueOf(rule.manager)) + "\u0000" + rule.name;
+      RuleWidget widget = this.ruleWidgets.get(key);
       if (widget == null || widget.getRuleData() != rule) {
          widget = new RuleWidget(rule, this);
-         this.ruleWidgets.put(rule.name, widget);
+         this.ruleWidgets.put(key, widget);
       }
 
       return widget;
@@ -761,7 +841,23 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       }
    }
 
+   @Override
+   public void removed() {
+      // Closing / tab-switching away commits the current query even if the
+      // search box never lost focus first. (onClose is not used for this:
+      // it can show the save dialog and keep the screen open.)
+      this.commitSearchHistory();
+      super.removed();
+   }
+
+   @Override
+   public void removed() {
+      RuleWidget.closeActiveDropdown();
+      super.removed();
+   }
+
    public void onClose() {
+      RuleWidget.closeActiveDropdown();
       if (SettingsPanel.isOpen((FlowLayout)this.uiAdapter.rootComponent)) {
          SettingsPanel.close();
       } else if (!this.instantAffect) {
@@ -791,13 +887,49 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       }
 
       public static Component getDisplayName(String name) {
+         if (name == null) {
+            return Component.literal("");
+         }
          for(DefaultCategory df : values()) {
             if (df.getName().equals(name)) {
                return Component.translatable("gui.category." + name);
             }
          }
-
+         // Filter keys are internal ("manager:carpet", "category:survival");
+         // never show them raw in the label or the category list.
+         if (name.startsWith(MANAGER_FILTER_PREFIX)) {
+            String manager = name.substring(MANAGER_FILTER_PREFIX.length());
+            if ("gamerule".equals(manager)) {
+               return Component.translatable("gui.category.gamerules");
+            }
+            if ("carpet".equals(manager)) {
+               return Component.literal("Carpet");
+            }
+            return Component.literal(prettifyId(manager));
+         }
+         if (name.startsWith(CATEGORY_FILTER_PREFIX)) {
+            String categoryId = name.substring(CATEGORY_FILTER_PREFIX.length());
+            for (RuleData rule : CarpetGUIClient.cachedCompleteRules.values()) {
+               for (Map.Entry<String, String> entry : rule.categories) {
+                  if (categoryId.equals(entry.getKey()) && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                     return Component.literal(entry.getValue());
+                  }
+               }
+            }
+            return Component.literal(prettifyId(categoryId));
+         }
+         // Cached category display names are already human-readable; a missing
+         // translation key renders as the key itself, which is the same text.
          return Component.translatable(name);
+      }
+
+      private static String prettifyId(String id) {
+         if (id == null || id.isEmpty()) {
+            return "";
+         }
+         String spaced = id.replace('_', ' ').replace('-', ' ').trim();
+         return spaced.isEmpty() ? id
+               : Character.toUpperCase(spaced.charAt(0)) + spaced.substring(1);
       }
    }
 }

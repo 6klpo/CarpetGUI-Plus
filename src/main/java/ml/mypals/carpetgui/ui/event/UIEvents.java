@@ -22,11 +22,12 @@ public final class UIEvents {
 
       static EventStream<MouseDown> newStream() {
          return new EventStream<>((subscribers) -> (click, doubled) -> {
-            boolean anyTriggered = false;
             for (MouseDown subscriber : subscribers) {
-               anyTriggered |= subscriber.onMouseDown(click, doubled);
+               if (subscriber != null && subscriber.onMouseDown(click, doubled)) {
+                  return true;
+               }
             }
-            return anyTriggered;
+            return false;
          });
       }
    }
@@ -37,11 +38,12 @@ public final class UIEvents {
 
       static EventStream<MouseUp> newStream() {
          return new EventStream<>((subscribers) -> (click) -> {
-            boolean anyTriggered = false;
             for (MouseUp subscriber : subscribers) {
-               anyTriggered |= subscriber.onMouseUp(click);
+               if (subscriber != null && subscriber.onMouseUp(click)) {
+                  return true;
+               }
             }
-            return anyTriggered;
+            return false;
          });
       }
    }
@@ -52,11 +54,12 @@ public final class UIEvents {
 
       static EventStream<MouseScroll> newStream() {
          return new EventStream<>((subscribers) -> (mouseX, mouseY, amount) -> {
-            boolean anyTriggered = false;
             for (MouseScroll subscriber : subscribers) {
-               anyTriggered |= subscriber.onMouseScroll(mouseX, mouseY, amount);
+               if (subscriber != null && subscriber.onMouseScroll(mouseX, mouseY, amount)) {
+                  return true;
+               }
             }
-            return anyTriggered;
+            return false;
          });
       }
    }
@@ -67,11 +70,12 @@ public final class UIEvents {
 
       static EventStream<MouseDrag> newStream() {
          return new EventStream<>((subscribers) -> (click, deltaX, deltaY) -> {
-            boolean anyTriggered = false;
             for (MouseDrag subscriber : subscribers) {
-               anyTriggered |= subscriber.onMouseDrag(click, deltaX, deltaY);
+               if (subscriber != null && subscriber.onMouseDrag(click, deltaX, deltaY)) {
+                  return true;
+               }
             }
-            return anyTriggered;
+            return false;
          });
       }
    }
@@ -82,11 +86,12 @@ public final class UIEvents {
 
       static EventStream<KeyPress> newStream() {
          return new EventStream<>((subscribers) -> (input) -> {
-            boolean anyTriggered = false;
             for (KeyPress subscriber : subscribers) {
-               anyTriggered |= subscriber.onKeyPress(input);
+               if (subscriber != null && subscriber.onKeyPress(input)) {
+                  return true;
+               }
             }
-            return anyTriggered;
+            return false;
          });
       }
    }
@@ -97,11 +102,12 @@ public final class UIEvents {
 
       static EventStream<CharTyped> newStream() {
          return new EventStream<>((subscribers) -> (input) -> {
-            boolean anyTriggered = false;
             for (CharTyped subscriber : subscribers) {
-               anyTriggered |= subscriber.onCharTyped(input);
+               if (subscriber != null && subscriber.onCharTyped(input)) {
+                  return true;
+               }
             }
-            return anyTriggered;
+            return false;
          });
       }
    }
@@ -113,7 +119,9 @@ public final class UIEvents {
       static EventStream<FocusGained> newStream() {
          return new EventStream<>((subscribers) -> (source) -> {
             for (FocusGained subscriber : subscribers) {
-               subscriber.onFocusGained(source);
+               if (subscriber != null) {
+                  subscriber.onFocusGained(source);
+               }
             }
          });
       }
@@ -126,7 +134,9 @@ public final class UIEvents {
       static EventStream<FocusLost> newStream() {
          return new EventStream<>((subscribers) -> () -> {
             for (FocusLost subscriber : subscribers) {
-               subscriber.onFocusLost();
+               if (subscriber != null) {
+                  subscriber.onFocusLost();
+               }
             }
          });
       }
@@ -139,7 +149,9 @@ public final class UIEvents {
       static EventStream<MouseEnter> newStream() {
          return new EventStream<>((subscribers) -> () -> {
             for (MouseEnter subscriber : subscribers) {
-               subscriber.onMouseEnter();
+               if (subscriber != null) {
+                  subscriber.onMouseEnter();
+               }
             }
          });
       }
@@ -152,7 +164,9 @@ public final class UIEvents {
       static EventStream<MouseLeave> newStream() {
          return new EventStream<>((subscribers) -> () -> {
             for (MouseLeave subscriber : subscribers) {
-               subscriber.onMouseLeave();
+               if (subscriber != null) {
+                  subscriber.onMouseLeave();
+               }
             }
          });
       }

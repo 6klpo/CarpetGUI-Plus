@@ -1,5 +1,6 @@
 package ml.mypals.carpetgui.mixin;
 
+import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.SemanticVersion;
 import net.fabricmc.loader.api.Version;
@@ -22,6 +23,14 @@ public class CarpetGUIMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // Belt and braces: client-only mixins must never apply on a dedicated
+        // server, even if one is ever listed in the common section by mistake.
+        if (FabricLoader.getInstance().getEnvironmentType() == EnvType.SERVER
+                && (mixinClassName.endsWith("CarpetClientNetworkMixin")
+                    || mixinClassName.contains(".mixin.ui.")
+                    || mixinClassName.endsWith("KeyMappingAccessor"))) {
+            return false;
+        }
         if (mixinClassName.endsWith("ChunkMapRecursionFixMixin")) {
             try {
                 Version mcVersion = FabricLoader.getInstance().getModContainer("minecraft").get().getMetadata().getVersion();

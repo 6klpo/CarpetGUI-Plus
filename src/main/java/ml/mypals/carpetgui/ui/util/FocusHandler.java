@@ -3,7 +3,6 @@ package ml.mypals.carpetgui.ui.util;
 import java.util.ArrayList;
 import ml.mypals.carpetgui.ui.core.ParentUIComponent;
 import ml.mypals.carpetgui.ui.core.UIComponent;
-import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
 public class FocusHandler {
@@ -20,11 +19,60 @@ public class FocusHandler {
       this.focus(clicked != null && clicked.carpetGUI$canFocus(UIComponent.FocusSource.MOUSE_CLICK) ? clicked : null, UIComponent.FocusSource.MOUSE_CLICK);
    }
 
-   @Contract(
-      pure = true
-   )
    public @Nullable UIComponent focused() {
+      this.validateFocused();
       return this.focused;
+   }
+
+   /** Drops focus pointing at a component that is no longer in the tree. */
+   public void validateFocused() {
+      if (this.focused != null && !this.isInTree(this.focused)) {
+         UIComponent stale = this.focused;
+         this.focused = null;
+         this.lastFocusSource = null;
+         stale.carpetGUI$onFocusLost();
+      }
+   }
+
+   private boolean isInTree(UIComponent component) {
+      UIComponent current = component;
+      while (current != null) {
+         if (current == this.root) {
+            return true;
+         }
+         current = current.carpetGUI$parent();
+      }
+      return false;
+   }
+
+   /**
+    * A component is focusable-by-keyboard only if it is in the tree, has a
+    * non-empty box and intersects every clipping ancestor, so Tab cannot
+    * land on rows scrolled out of a ScrollContainer or culled children.
+    */
+   private boolean isEffectivelyVisible(UIComponent component) {
+      if (component == null || component.carpetGUI$width() <= 0 || component.carpetGUI$height() <= 0 || !this.isInTree(component)) {
+         return false;
+      }
+      ParentUIComponent ancestor = component.carpetGUI$parent();
+      while (ancestor != null) {
+         if (!ancestor.allowOverflow()
+               && (component.carpetGUI$x() + component.carpetGUI$width() <= ancestor.carpetGUI$x()
+                  || component.carpetGUI$x() >= ancestor.carpetGUI$x() + ancestor.carpetGUI$width()
+                  || component.carpetGUI$y() + component.carpetGUI$height() <= ancestor.carpetGUI$y()
+                  || component.carpetGUI$y() >= ancestor.carpetGUI$y() + ancestor.carpetGUI$height())) {
+            return false;
+         }
+         ancestor = ancestor.carpetGUI$parent();
+      }
+      return true;
+   }
+
+   private ArrayList<UIComponent> focusableChildren() {
+      ArrayList<UIComponent> allChildren = new ArrayList<>();
+      this.root.collectDescendants(allChildren);
+      allChildren.removeIf((component) -> !component.carpetGUI$canFocus(UIComponent.FocusSource.KEYBOARD_CYCLE) || !this.isEffectivelyVisible(component));
+      return allChildren;
    }
 
    public UIComponent.FocusSource lastFocusSource() {
@@ -32,11 +80,11 @@ public class FocusHandler {
    }
 
    public void cycle(boolean forwards) {
-      ArrayList<UIComponent> allChildren = new ArrayList();
-      this.root.collectDescendants(allChildren);
-      allChildren.removeIf((component) -> !component.carpetGUI$canFocus(UIComponent.FocusSource.KEYBOARD_CYCLE));
+      this.validateFocused();
+      ArrayList<UIComponent> allChildren = this.focusableChildren();
       if (!allChildren.isEmpty()) {
-         int newIndex = this.focused == null ? (forwards ? 0 : allChildren.size() - 1) : allChildren.indexOf(this.focused) + (forwards ? 1 : -1);
+         int currentIndex = this.focused == null ? -1 : allChildren.indexOf(this.focused);
+         int newIndex = currentIndex < 0 ? (forwards ? 0 : allChildren.size() - 1) : currentIndex + (forwards ? 1 : -1);
          if (newIndex >= allChildren.size()) {
             newIndex -= allChildren.size();
          }
@@ -50,10 +98,9 @@ public class FocusHandler {
    }
 
    public void moveFocus(int keyCode) {
+      this.validateFocused();
       if (this.focused != null) {
-         ArrayList<UIComponent> allChildren = new ArrayList();
-         this.root.collectDescendants(allChildren);
-         allChildren.removeIf((component) -> !component.carpetGUI$canFocus(UIComponent.FocusSource.KEYBOARD_CYCLE));
+         ArrayList<UIComponent> allChildren = this.focusableChildren();
          if (!allChildren.isEmpty()) {
             UIComponent closest = this.focused;
             switch (keyCode) {
@@ -117,7 +164,16 @@ public class FocusHandler {
    }
 
    public void focus(@Nullable UIComponent component, UIComponent.FocusSource source) {
-      if (this.focused != component) {
+      if (component != null && !this.isInTree(component)) {
+         component = null;
+      }
+      if (this.focused == component) {
+         if (component != null) {
+            this.lastFocusSource = source;
+         }
+         return;
+      }
+      {
          if (this.focused != null) {
             this.focused.carpetGUI$onFocusLost();
          }

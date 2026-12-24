@@ -30,22 +30,35 @@ public class TextureComponent extends BaseUIComponent {
    }
 
    protected int determineHorizontalContentSize(Sizing sizing) {
-      return this.regionWidth;
+      return Math.max(0, this.regionWidth);
    }
 
    protected int determineVerticalContentSize(Sizing sizing) {
-      return this.regionHeight;
+      return Math.max(0, this.regionHeight);
    }
 
    public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
+      if (this.regionWidth <= 0 || this.regionHeight <= 0 || this.width <= 0 || this.height <= 0) {
+         return;
+      }
       graphics.push();
-      graphics.translate((float)this.x, (float)this.y);
-      graphics.scale((float)this.width / (float)this.regionWidth, (float)this.height / (float)this.regionHeight);
-      PositionedRectangle visibleArea = (PositionedRectangle)this.visibleArea.get();
-      int bottomEdge = Math.min(visibleArea.carpetGUI$y() + visibleArea.carpetGUI$height(), this.regionHeight);
-      int rightEdge = Math.min(visibleArea.carpetGUI$x() + visibleArea.carpetGUI$width(), this.regionWidth);
-      graphics.blitTexture(this.texture, visibleArea.carpetGUI$x(), visibleArea.carpetGUI$y(), (float)(this.u + visibleArea.carpetGUI$x()), (float)(this.v + visibleArea.carpetGUI$y()), rightEdge - visibleArea.carpetGUI$x(), bottomEdge - visibleArea.carpetGUI$y(), rightEdge - visibleArea.carpetGUI$x(), bottomEdge - visibleArea.carpetGUI$y(), this.textureWidth, this.textureHeight);
-      graphics.pop();
+      try {
+         graphics.translate((float)this.x, (float)this.y);
+         graphics.scale((float)this.width / (float)this.regionWidth, (float)this.height / (float)this.regionHeight);
+         PositionedRectangle visibleArea = (PositionedRectangle)this.visibleArea.get();
+         if (visibleArea == null) {
+            return;
+         }
+         int bottomEdge = Math.min(visibleArea.carpetGUI$y() + visibleArea.carpetGUI$height(), this.regionHeight);
+         int rightEdge = Math.min(visibleArea.carpetGUI$x() + visibleArea.carpetGUI$width(), this.regionWidth);
+         int drawWidth = Math.max(0, rightEdge - visibleArea.carpetGUI$x());
+         int drawHeight = Math.max(0, bottomEdge - visibleArea.carpetGUI$y());
+         if (drawWidth > 0 && drawHeight > 0) {
+            graphics.blitTexture(this.texture, visibleArea.carpetGUI$x(), visibleArea.carpetGUI$y(), (float)(this.u + visibleArea.carpetGUI$x()), (float)(this.v + visibleArea.carpetGUI$y()), drawWidth, drawHeight, drawWidth, drawHeight, this.textureWidth, this.textureHeight);
+         }
+      } finally {
+         graphics.pop();
+      }
    }
 
    public TextureComponent visibleArea(PositionedRectangle visibleArea) {

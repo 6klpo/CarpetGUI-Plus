@@ -224,6 +224,9 @@ public class OwoUIGraphics extends GuiGraphicsExtractor {
    *///?} else {
    public void drawRectOutline(RenderPipeline pipeline, int x, int y, int width, int height, int color) {
    //?}
+      if (width <= 0 || height <= 0) {
+         return;
+      }
       this.fill(pipeline, x, y, x + width, y + 1, color);
       this.fill(pipeline, x, y + height - 1, x + width, y + height, color);
       this.fill(pipeline, x, y + 1, x + 1, y + height - 1, color);
@@ -252,6 +255,9 @@ public class OwoUIGraphics extends GuiGraphicsExtractor {
    }
 
    public void drawGradientRect(int x, int y, int width, int height, int topLeftColor, int topRightColor, int bottomRightColor, int bottomLeftColor) {
+      if (width <= 0 || height <= 0) {
+         return;
+      }
       this.fillGradient(x, y, x + width, y + height, averageArgb(topLeftColor, topRightColor), averageArgb(bottomLeftColor, bottomRightColor));
    }
 

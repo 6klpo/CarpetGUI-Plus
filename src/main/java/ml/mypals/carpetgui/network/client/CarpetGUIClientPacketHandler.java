@@ -126,9 +126,12 @@ public class CarpetGUIClientPacketHandler {
    }
 
    public static String getSelectedLanguage(Minecraft client) {
-      // CarpetGUI Plus defaults rule names/descriptions to Simplified Chinese,
-      // regardless of the game language.
-      return "zh_cn";
+      // Rule names/descriptions default to Simplified Chinese regardless of
+      // the game language, but a manually configured ruleLanguage (e.g.
+      // en_us in config/carpetguiplus/ui.properties) is respected and never
+      // forced back. The gui.* interface text itself is ordinary vanilla
+      // localization and follows the game language.
+      return CarpetGUIConfigManager.getRuleLanguage();
    }
 
    public static void send(RequestRulesPayload payload) {

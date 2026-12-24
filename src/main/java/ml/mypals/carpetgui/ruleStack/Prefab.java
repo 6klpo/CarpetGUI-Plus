@@ -85,7 +85,7 @@ public class Prefab {
    }
 
    public RuleLayer popLayer() {
-      return this.layers.isEmpty() ? null : (RuleLayer)this.layers.removeLast();
+      return this.layers.isEmpty() ? null : (RuleLayer)this.layers.remove(this.layers.size() - 1);
    }
 
    public boolean hasFuture() {
@@ -101,7 +101,7 @@ public class Prefab {
    }
 
    public RuleLayer popFuture() {
-      return this.futureLayers.isEmpty() ? null : (RuleLayer)this.futureLayers.removeLast();
+      return this.futureLayers.isEmpty() ? null : (RuleLayer)this.futureLayers.remove(this.futureLayers.size() - 1);
    }
 
    public void clearLayers() {

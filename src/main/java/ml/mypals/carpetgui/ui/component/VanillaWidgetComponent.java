@@ -154,51 +154,69 @@ public class VanillaWidgetComponent extends BaseUIComponent {
 
    public boolean carpetGUI$onMouseScroll(double mouseX, double mouseY, double amount) {
       //? if <1.20.2 {
-      /*return this.widget.mouseScrolled((double)this.x + mouseX, (double)this.y + mouseY, amount) | super.carpetGUI$onMouseScroll(mouseX, mouseY, amount);
+      /*return this.widget.mouseScrolled((double)this.x + mouseX, (double)this.y + mouseY, amount) || super.carpetGUI$onMouseScroll(mouseX, mouseY, amount);
       *///?} else {
-      return this.widget.mouseScrolled((double)this.x + mouseX, (double)this.y + mouseY, (double)0.0F, amount) | super.carpetGUI$onMouseScroll(mouseX, mouseY, amount);
+      return this.widget.mouseScrolled((double)this.x + mouseX, (double)this.y + mouseY, (double)0.0F, amount) || super.carpetGUI$onMouseScroll(mouseX, mouseY, amount);
       //?}
    }
 
    //? if <1.21.9 {
    /*public boolean carpetGUI$onMouseDown(MouseButtonEvent click, boolean doubled) {
-      return this.widget.mouseClicked((double)this.x + click.x(), (double)this.y + click.y(), click.button()) | super.carpetGUI$onMouseDown(click, doubled);
+      // Vanilla widgets only activate on the left button; subscribers must
+      // not fire for right/middle clicks either.
+      if (click.button() != 0) {
+         return false;
+      }
+      return super.carpetGUI$onMouseDown(click, doubled)
+            || this.widget.mouseClicked((double)this.x + click.x(), (double)this.y + click.y(), click.button());
    }
 
    public boolean carpetGUI$onMouseUp(MouseButtonEvent click) {
-      return this.widget.mouseReleased((double)this.x + click.x(), (double)this.y + click.y(), click.button()) | super.carpetGUI$onMouseUp(click);
+      return this.widget.mouseReleased((double)this.x + click.x(), (double)this.y + click.y(), click.button()) || super.carpetGUI$onMouseUp(click);
    }
 
    public boolean carpetGUI$onMouseDrag(MouseButtonEvent click, double deltaX, double deltaY) {
-      return this.widget.mouseDragged((double)this.x + click.x(), (double)this.y + click.y(), click.button(), deltaX, deltaY) | super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
+      if (click.button() != 0) {
+         return super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
+      }
+      return this.widget.mouseDragged((double)this.x + click.x(), (double)this.y + click.y(), click.button(), deltaX, deltaY) || super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
    }
 
    public boolean carpetGUI$onCharTyped(CharacterEvent input) {
-      return this.widget.charTyped((char)input.codepoint(), input.modifiers()) | super.carpetGUI$onCharTyped(input);
+      return this.widget.charTyped((char)input.codepoint(), input.modifiers()) || super.carpetGUI$onCharTyped(input);
    }
 
    public boolean carpetGUI$onKeyPress(KeyEvent input) {
-      return this.widget.keyPressed(input.key(), input.scancode(), input.modifiers()) | super.carpetGUI$onKeyPress(input);
+      return this.widget.keyPressed(input.key(), input.scancode(), input.modifiers()) || super.carpetGUI$onKeyPress(input);
    }
    *///?} else {
    public boolean carpetGUI$onMouseDown(MouseButtonEvent click, boolean doubled) {
-      return this.widget.mouseClicked(new MouseButtonEvent((double)this.x + click.x(), (double)this.y + click.y(), click.buttonInfo()), doubled) | super.carpetGUI$onMouseDown(click, doubled);
+      // Vanilla widgets only activate on the left button; subscribers must
+      // not fire for right/middle clicks either.
+      if (click.button() != 0) {
+         return false;
+      }
+      return super.carpetGUI$onMouseDown(click, doubled)
+            || this.widget.mouseClicked(new MouseButtonEvent((double)this.x + click.x(), (double)this.y + click.y(), click.buttonInfo()), doubled);
    }
 
    public boolean carpetGUI$onMouseUp(MouseButtonEvent click) {
-      return this.widget.mouseReleased(new MouseButtonEvent((double)this.x + click.x(), (double)this.y + click.y(), click.buttonInfo())) | super.carpetGUI$onMouseUp(click);
+      return this.widget.mouseReleased(new MouseButtonEvent((double)this.x + click.x(), (double)this.y + click.y(), click.buttonInfo())) || super.carpetGUI$onMouseUp(click);
    }
 
    public boolean carpetGUI$onMouseDrag(MouseButtonEvent click, double deltaX, double deltaY) {
-      return this.widget.mouseDragged(new MouseButtonEvent((double)this.x + click.x(), (double)this.y + click.y(), click.buttonInfo()), deltaX, deltaY) | super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
+      if (click.button() != 0) {
+         return super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
+      }
+      return this.widget.mouseDragged(new MouseButtonEvent((double)this.x + click.x(), (double)this.y + click.y(), click.buttonInfo()), deltaX, deltaY) || super.carpetGUI$onMouseDrag(click, deltaX, deltaY);
    }
 
    public boolean carpetGUI$onCharTyped(CharacterEvent input) {
-      return this.widget.charTyped(input) | super.carpetGUI$onCharTyped(input);
+      return this.widget.charTyped(input) || super.carpetGUI$onCharTyped(input);
    }
 
    public boolean carpetGUI$onKeyPress(KeyEvent input) {
-      return this.widget.keyPressed(input) | super.carpetGUI$onKeyPress(input);
+      return this.widget.keyPressed(input) || super.carpetGUI$onKeyPress(input);
    }
    //?}
 }

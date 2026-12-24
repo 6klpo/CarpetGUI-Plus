@@ -1,11 +1,16 @@
 package ml.mypals.carpetgui.screen;
 
 import ml.mypals.carpetgui.ui.theme.UITheme;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.function.Consumer;
 import ml.mypals.carpetgui.network.RuleData;
+import ml.mypals.carpetgui.screen.ruleGroup.RuleGroupLoader;
 import ml.mypals.carpetgui.settings.CarpetGUIConfigManager;
 import ml.mypals.carpetgui.ui.component.ButtonComponent;
+import ml.mypals.carpetgui.ui.component.LabelComponent;
 import ml.mypals.carpetgui.ui.component.TextBoxComponent;
 import ml.mypals.carpetgui.ui.component.TextureComponent;
 import ml.mypals.carpetgui.ui.component.UIComponents;
@@ -29,6 +34,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Util;
 
 public class ScreenUtils {
    public static final Identifier RESET = rl("ui/reset.png");
@@ -49,6 +55,26 @@ public class ScreenUtils {
       /*com.mojang.blaze3d.platform.Window win = Minecraft.getInstance().getWindow();
       return InputConstants.isKeyDown(win.getWindow(), keyCode);
       *///?}
+   }
+
+   /**
+    * Opens a folder in the OS file manager, creating it first so the call does
+    * not silently fail on a fresh install. The 26.3 branch mirrors the existing
+    * Blaze3D.openPath usage; older versions use Util.getPlatform().openFile
+    * (the stonecutter replacement only rewrites the exact GROUPS_DIR call form,
+    * so the conditional here is what keeps every version self-consistent).
+    */
+   public static void openFolder(Path dir) {
+      try {
+         Files.createDirectories(dir);
+      } catch (IOException ignored) {
+         // Still try to open; the platform call below is a no-op if it is missing.
+      }
+      //? if >=26.3 {
+      /*com.mojang.blaze3d.Blaze3D.openPath(dir);
+      *///?} else {
+      Util.getPlatform().openFile(dir.toFile());
+      //?}
    }
 
    public static FlowLayout buildSpriteToggle(Identifier initTex, int w, int h, Consumer<FlowLayout> onClick) {
@@ -106,6 +132,9 @@ public class ScreenUtils {
       nameBox.setMaxLength(64);
       nameBox.text("modified_" + System.currentTimeMillis());
       saveDialog.child(nameBox);
+      LabelComponent errorLabel = UIComponents.label(Component.literal(""));
+      errorLabel.color(Color.ofArgb(0xFFFF5555));
+      saveDialog.child(errorLabel);
       FlowLayout buttons = UIContainers.horizontalFlow(Sizing.fill(80), Sizing.fixed(26));
       buttons.gap(8).horizontalAlignment(HorizontalAlignment.CENTER);
       ButtonComponent cancel = UIComponents.button(Component.translatable("gui.rulegroups.cancel"), (b) -> cancelAction.accept(""));
@@ -115,7 +144,12 @@ public class ScreenUtils {
          if (groupName.isEmpty()) {
             groupName = "modified_" + System.currentTimeMillis();
          }
-
+         // The name becomes a file name: reject separators/traversal here and
+         // keep the dialog open so the user can fix it (loader re-checks too).
+         if (!RuleGroupLoader.isValidGroupName(groupName)) {
+            errorLabel.text(Component.translatable("gui.rulegroups.invalid_name"));
+            return;
+         }
          saveAction.accept(groupName);
          cancelAction.accept(groupName);
       });
@@ -144,6 +178,9 @@ public class ScreenUtils {
    }
 
    public static String truncateWithEllipsis(String text, Font font, int maxWidth) {
+      if (text == null || text.isEmpty()) {
+         return text == null ? "" : text;
+      }
       if (font.width(text) <= maxWidth) {
          return text;
       } else {
@@ -187,8 +224,7 @@ public class ScreenUtils {
       // full text expands while Shift is held. Long descriptions are hard to parse at a glance.
       String fullDesc = ruleData.localDescription.isEmpty() ? ruleData.description : ruleData.localDescription;
       String shownDesc = firstSentence(fullDesc);
-      boolean shiftHeld = isKeyDown(org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_SHIFT)
-              || isKeyDown(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_SHIFT);
+      boolean shiftHeld = isKeyDown(340) || isKeyDown(344);
       if (shiftHeld) {
          tip.append(highlight(fullDesc, query).copy().withStyle(ChatFormatting.GRAY));
       } else {

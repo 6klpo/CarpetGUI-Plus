@@ -1,13 +1,12 @@
 package ml.mypals.carpetgui.ruleStack;
 
 import com.mojang.brigadier.CommandDispatcher;
-//? if >=26.4 {
-/*import net.minecraft.commands.arguments.BooleanArgument;
-import net.minecraft.commands.arguments.StringArgument;
-*///?} else {
+// NOTE: brigadier argument types are used unconditionally below, so they are
+// imported unconditionally. Do not add a version-conditional import for a
+// replacement argument API unless the use sites in register()/doUndoRule()
+// are ported in the same conditional branches.
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
-//?}
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
@@ -181,11 +180,9 @@ public final class RuleStackCommand {
          failure(ctx, Component.translatable("commands.rulestack.undo.not_found", String.join(", ", wanted)));
          return 0;
       }
-      CommandSourceStack src = ctx.getSource();
-      for (RuleChange c : targets) {
-         SettingsWatcher.applyRule(c.ruleKey(), c.previousSnapshot(), src);
-      }
-      m.commitSnapshot();
+      // Only the named rules are reverted/dropped from pending; the rest of
+      // the pending changes must stay pending (see PrefabManager).
+      m.undoPendingChanges(targets, ctx.getSource());
       MutableComponent msg = Component.translatable("commands.rulestack.undo.success",
               new Object[]{String.valueOf(targets.size())});
       for (RuleChange c : targets) {

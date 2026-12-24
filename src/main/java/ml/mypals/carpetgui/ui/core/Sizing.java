@@ -14,11 +14,12 @@ public class Sizing {
    }
 
    public int inflate(int space, Function<Sizing, Integer> contentSizeFunction) {
-      return switch (this.method) {
+      int inflated = switch (this.method) {
          case FIXED -> this.value;
          case CONTENT -> (Integer)contentSizeFunction.apply(this) + this.value * 2;
-         case FILL -> Math.round((float)this.value / 100.0F * (float)space);
+         case FILL -> Math.round((float)this.value / 100.0F * (float)Math.max(0, space));
       };
+      return Math.max(0, inflated);
    }
 
    public static Sizing fixed(int value) {

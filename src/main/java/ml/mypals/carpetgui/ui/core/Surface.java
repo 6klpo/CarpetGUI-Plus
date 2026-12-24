@@ -21,6 +21,9 @@ public interface Surface {
    void draw(OwoUIGraphics var1, ParentUIComponent var2);
 
    default Surface and(Surface surface) {
+      if (surface == null) {
+         return this;
+      }
       return (context, component) -> {
          this.draw(context, component);
          surface.draw(context, component);

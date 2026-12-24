@@ -45,7 +45,7 @@ public class OwoUIAdapter<R extends ParentUIComponent> implements GuiEventListen
    private static float activeScale = 1.0F;
    protected float layoutScale = 1.0F;
    public final R rootComponent;
-   public final CursorAdapter cursorAdapter;
+   public CursorAdapter cursorAdapter;
    protected boolean disposed = false;
    protected int x;
    protected int y;
@@ -69,13 +69,20 @@ public class OwoUIAdapter<R extends ParentUIComponent> implements GuiEventListen
    }
 
    public void inflateAndMount() {
+      if (this.disposed) {
+         // Screen instance reused after removed(): revive the cursor adapter.
+         this.cursorAdapter = CursorAdapter.ofClientWindow();
+         this.disposed = false;
+      }
       this.layoutScale = globalScale;
       this.rootComponent.carpetGUI$inflate(Size.of(Math.round((float)this.width / this.layoutScale), Math.round((float)this.height / this.layoutScale)));
       this.rootComponent.carpetGUI$mount((ParentUIComponent)null, this.x, this.y);
    }
 
    public static void setGlobalScale(float scale) {
-      globalScale = scale;
+      if (Float.isFinite(scale) && scale > 0.0F) {
+         globalScale = scale;
+      }
    }
 
    public static float activeScale() {
@@ -97,8 +104,8 @@ public class OwoUIAdapter<R extends ParentUIComponent> implements GuiEventListen
    public void moveAndResize(int x, int y, int width, int height) {
       this.x = x;
       this.y = y;
-      this.width = width;
-      this.height = height;
+      this.width = Math.max(0, width);
+      this.height = Math.max(0, height);
       this.inflateAndMount();
    }
 
@@ -167,14 +174,21 @@ public class OwoUIAdapter<R extends ParentUIComponent> implements GuiEventListen
          Window window = Minecraft.getInstance().getWindow();
          this.rootComponent.carpetGUI$update(delta, virtualMouseX, virtualMouseY);
          owoGraphics.push();
-         owoGraphics.scale(this.layoutScale, this.layoutScale);
-         owoGraphics.enableScissor(0, 0, Math.round((float)window.getGuiScaledWidth() / this.layoutScale), Math.round((float)window.getGuiScaledHeight() / this.layoutScale));
-         this.rootComponent.carpetGUI$draw(owoGraphics, virtualMouseX, virtualMouseY, a, delta);
-         owoGraphics.disableScissor();
-         owoGraphics.pop();
-         UIComponent hovered = this.rootComponent.childAt(virtualMouseX, virtualMouseY);
-         if (!this.disposed && hovered != null) {
-            this.cursorAdapter.applyStyle(hovered.carpetGUI$cursorStyle());
+         boolean scissored = false;
+         try {
+            owoGraphics.scale(this.layoutScale, this.layoutScale);
+            owoGraphics.enableScissor(0, 0, Math.round((float)window.getGuiScaledWidth() / this.layoutScale), Math.round((float)window.getGuiScaledHeight() / this.layoutScale));
+            scissored = true;
+            this.rootComponent.carpetGUI$draw(owoGraphics, virtualMouseX, virtualMouseY, a, delta);
+         } finally {
+            // Restore graphics state even if a component throws while drawing.
+            if (scissored) {
+               owoGraphics.disableScissor();
+            }
+            owoGraphics.pop();
+         }
+         if (!this.disposed) {
+            this.cursorAdapter.applyStyle(this.resolveCursorStyle(virtualMouseX, virtualMouseY));
          }
       } finally {
          isRendering = false;
@@ -214,6 +228,20 @@ public class OwoUIAdapter<R extends ParentUIComponent> implements GuiEventListen
 
    public boolean isMouseOver(double mouseX, double mouseY) {
       return this.rootComponent.carpetGUI$isInBoundingBox(this.toVirtualX(mouseX), this.toVirtualY(mouseY));
+   }
+
+   private CursorStyle resolveCursorStyle(int virtualMouseX, int virtualMouseY) {
+      // Walk up from the hovered component: a plain Label (CursorStyle.NONE)
+      // inside a clickable row must not reset the row's HAND cursor.
+      UIComponent hovered = this.rootComponent.childAt(virtualMouseX, virtualMouseY);
+      while (hovered != null) {
+         CursorStyle style = hovered.carpetGUI$cursorStyle();
+         if (style != null && style != CursorStyle.NONE) {
+            return style;
+         }
+         hovered = hovered.carpetGUI$parent();
+      }
+      return CursorStyle.POINTER;
    }
 
    public void setFocused(boolean focused) {
