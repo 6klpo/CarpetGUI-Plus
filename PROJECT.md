@@ -5,10 +5,11 @@
 
 ## 当前状态
 
-- 版本：0.1.0（mod id: `carpetguiplus`）
-- 已验证构建：1.20.1、1.21.1（其余版本目录配置保留，未纳入首批构建矩阵）
-- 产物位置：`/sdcard/Download/DSH-Go/CarpetGUI-Plus-0.1.0+<版本>.jar`
-- 工程：`/root/workspace/carpetgui-plus`（基于上游 CarpetGUI 2.1.0 MIT 源码改进）
+- 版本：0.1.24（mod id: `carpetguiplus`，署名 Like）
+- 当前发布构建：Minecraft 1.20.1、1.21.10 两个 jar
+- 当前 Stonecutter 注册节点：1.20.1、1.21.1、1.21.10（`vcsVersion = "1.21.1"`）；其余版本目录配置保留，未纳入当前发布构建的版本不代表已完成真机验证
+- 源码仓库：https://github.com/6klpo/CarpetGUI-Plus（基于上游 CarpetGUI 2.1.0 MIT 源码改进）
+- 文档同步：2026-12-24 已将 README、CHANGELOG、PROJECT 与 MAINTENANCE 的版本口径同步到 v0.1.24
 
 ## 前期里程碑（建设轨）
 
@@ -69,7 +70,7 @@ v1 已交付（2026-12-20）：**规则导出**（上游 issue #26 的一半）
 
 ## 冒烟清单（收敛项，暂缓——用户当前无电脑，等有测试条件再执行）
 
-> jar 位置：`/sdcard/Download/DSH-Go/carpetguiplus-0.1.6+<mc>.jar`（最新交付版；jar 名随 mod.version 递增）
+> 当前发布版：v0.1.24，Minecraft 1.20.1 与 1.21.10 两个 jar（jar 名随 `mod.version` 递增）
 > 前置：Fabric API + Fabric Carpet（Fabric Loader 为整合包自带；版本见维护手册第 3 节）
 
 1. F9 打开规则界面，确认左右面板正常
@@ -88,14 +89,14 @@ v1 已交付（2026-12-20）：**规则导出**（上游 issue #26 的一半）
 | # | 问题 | 状态 |
 |---|------|------|
 | 1 | 搜索防抖/索引/列表复用的实际手感待游戏内大量规则场景验证 | 待实测 |
-| 2 | 1.20.1 与 1.21.1 以外的版本矩阵未构建（配置保留） | 按需启用 |
+| 2 | 当前发布构建为 1.20.1 与 1.21.10；1.21.1 仍是 Stonecutter 注册节点，其余版本配置保留但未纳入当前发布验证 | 按需启用 |
 | 3 | 混入配置文件名仍为 `carpetgui.mixins.json`（内部包名 `ml.mypals.carpetgui` 未迁移） | 低优先级，不影响共存 |
 | 4 | 上游 issue #17（服务端未装 CarpetGUI 时需客户端支持的规则失效）继承自上游逻辑 | 需评估 |
 
 ## 构建环境速查
 
-- JDK 25：`/opt/jdk25/jdk-25.0.5.1`（高版本 Loom 必需）；系统 JDK 21 备用
-- Gradle 9.8.2：`/opt/gradle2/gradle-9.8.2/bin/gradle`（腾讯云镜像分发）
-- 构建命令：`JAVA_HOME=/opt/jdk25/jdk-25.0.5.1 /opt/gradle2/gradle-9.8.2/bin/gradle :1.21.1:build :1.20.1:build --no-daemon`
+- JDK 25（高版本 Loom 必需）；具体安装路径以维护者本机环境为准
+- Gradle 9.8.2；维护时优先使用项目外部准备好的 Gradle，不依赖项目内 wrapper
+- 当前发布构建目标：`:1.21.10:build :1.20.1:build`
 - 首次构建慢（Loom 源码重映射为本地 CPU 密集），之后有缓存
 - Maven 镜像：阿里云 public/gradle-plugin 已配置，官方仓库兜底

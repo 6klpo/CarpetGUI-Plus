@@ -2,26 +2,28 @@
 
 > 交接目标：新维护者按本文档可完成日常巡检、版本适配与发版。
 > 配套看板：[PROJECT.md](PROJECT.md)。
+> 当前版本：CarpetGUI Plus v0.1.24（mod id: `carpetguiplus`，署名 Like）；当前发布构建为 Minecraft 1.20.1 与 1.21.10。
 
 ## 1. 工具链（精确版本，升级前先记录旧值）
 
 | 组件 | 版本 | 位置/来源 |
 |---|---|---|
-| JDK（构建用） | 25 (Ubuntu OpenJDK, aarch64) | `/usr/lib/jvm/java-25-openjdk-arm64` |
-| JDK（系统备用） | 21 (Ubuntu OpenJDK) | `/usr/lib/jvm/java-21-openjdk-arm64` |
-| Gradle | 9.8.2 | `/opt/gradle2/gradle-9.8.2`（腾讯云镜像分发） |
+| JDK（构建用） | 25 | 维护者本机安装路径 |
+| JDK（系统备用） | 21 | 维护者本机安装路径 |
+| Gradle | 9.8.2 | 项目外部准备好的 Gradle；不依赖项目内 wrapper |
 | Stonecutter 插件 | 0.7.10 | settings.gradle.kts |
 | Fabric Loom 插件 | 1.19.7（remap 变体） | stonecutter.gradle.kts |
 | Fabric Loader | 0.18.4 | gradle.properties `deps.fabric_loader` |
 
-> Loom 1.19.7 要求 JVM ≥ 25。系统 JDK 21 只能配 Loom ≤ 1.10.x，不要混用。
+> Loom 1.19.7 要求 JVM ≥ 25。系统 JDK 21 只能配 Loom ≤ 1.10.x，不要混用。具体路径以维护者本机环境为准，不要把某台机器的绝对路径写死进文档。
 
 ## 2. 当前启用构建矩阵
 
-`settings.gradle.kts` 中 Stonecutter 当前注册三版（1.20.1 / 1.21.1 / 1.21.10，其余版本配置保留在 versions/）：
+`settings.gradle.kts` 中 Stonecutter 当前注册三版（1.20.1 / 1.21.1 / 1.21.10，`vcsVersion = "1.21.1"`；其余版本配置保留在 versions/）。当前 v0.1.24 发布构建只取其中两版：
 
-- **1.20.1**（mc >=1.20 <=1.20.2，fabric-api 0.92.7+1.20.1，carpet 1.20-1.4.112）
-- **1.21.1**（mc >=1.21 <=1.21.3，fabric-api 0.116.9+1.21.1，carpet 1.21-1.4.147）
+- **1.20.1**（发布构建；mc >=1.20 <=1.20.2，fabric-api 0.92.7+1.20.1，carpet 1.20-1.4.112）
+- **1.21.10**（发布构建；mc >=1.21.9 <=1.21.10，fabric-api 0.134.0+1.21.9，carpet 1.21.9-1.4.185+v250930）
+- **1.21.1**（注册节点，未纳入 v0.1.24 发布构建；mc >=1.21 <=1.21.3，fabric-api 0.116.9+1.21.1，carpet 1.21-1.4.147）
 
 其余 15 个版本的 `versions/<mc>/gradle.properties` 全部保留未删。
 恢复方法见第 5 节。
@@ -53,16 +55,16 @@
 
 ## 4. 日常构建
 
-```bash
-cd /root/workspace/carpetgui-plus
-JAVA_HOME=/usr/lib/jvm/java-25-openjdk-arm64 \
-sh gradlew :1.21.10:build :1.20.1:build --console=plain
+使用项目外部准备好的 JDK 25 与 Gradle 9.8.2，在仓库根目录构建当前发布目标：
+
+```text
+:1.21.10:build :1.20.1:build
 ```
 
 - 产物：`versions/<mc>/build/libs/carpetguiplus-<版本>+<mc>.jar`（`-sources.jar` 是源码包）
 - 发布物 = 不带 `-sources`/`-dev` 后缀的 jar
 - **首次构建/加新版本会慢**：Loom 要本地重映射 Minecraft/Fabric/Carpet 源码（CPU 密集，不走镜像）。之后有缓存，单版本 ~1–2 分钟。
-- Maven 镜像已配（阿里云 public/gradle-plugin），Gradle 分发包走腾讯云镜像。
+- Maven 镜像已配（阿里云 public/gradle-plugin），官方仓库兜底。
 
 ### 构建排障速查
 
@@ -70,7 +72,7 @@ sh gradlew :1.21.10:build :1.20.1:build --console=plain
 |---|---|
 | `dpkg was interrupted` / apt 装包失败 | `mkdir -p /usr/share/man/man1 && dpkg --configure -a` |
 | Gradle `Could not parse daemon handshake` | 分发包解压不完整，重新解压到干净目录 |
-| `fabric-loom requires JVM 25` | 用 `/usr/lib/jvm/java-25-openjdk-arm64` 作 JAVA_HOME（apt 装 openjdk-25-jdk-headless） |
+| `fabric-loom requires JVM 25` | 把 JAVA_HOME 指向本机 JDK 25 安装目录 |
 | 残留 daemon 吃内存 | `pkill -9 -f GradleDaemon` |
 | implicit dependency 报错（stonecutterGenerate） | 已在 build.gradle.kts 显式声明依赖，勿删 `tasks.named<...>("compileJava"/"processResources"/"sourcesJar")` 那三段 |
 
@@ -87,7 +89,7 @@ sh gradlew :1.21.10:build :1.20.1:build --console=plain
 1. `gradle.properties` 改 `mod.version`
 2. 双版本 `build`，确认 `BUILD SUCCESSFUL`
 3. `unzip -tq` 校验 jar 完整性
-4. 复制到发布目录：`/sdcard/Download/DSH-Go/CarpetGUI-Plus-<版本>+<mc>.jar`
+4. 复制到维护者约定的发布目录，文件名保留 `CarpetGUI-Plus-<版本>+<mc>.jar` 形式
 5. 更新 PROJECT.md 看板与 CHANGELOG
 6. 游戏内冒烟：F9 打开界面 → 搜索 → 改规则（看到 ✓ 回执）→ 分类筛选 → 导出修改 → 规则建组页执行
 
