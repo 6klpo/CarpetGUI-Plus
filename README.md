@@ -4,6 +4,8 @@ CarpetGUI Plus 是基于 CarpetGUI 2.1.0 二次开发的 [Fabric Carpet](https:/
 
 当前发布构建为 Minecraft **1.20.1** 与 **1.21.10** 两个 jar。工程中还保留了 1.16.5–26.4 等多个版本的配置，`settings.gradle.kts` 当前注册 1.20.1、1.21.1、1.21.10 三个 Stonecutter 节点；未列入当前发布构建的版本不代表已完成真机验证。
 
+CarpetGUI Plus is an enhanced GUI for managing [Fabric Carpet](https://github.com/gnembon/fabric-carpet) rules, forked from CarpetGUI 2.1.0 by Like. Current version: **v0.1.24** (mod id `carpetguiplus`, can coexist with the original CarpetGUI). Current release builds target Minecraft **1.20.1** and **1.21.10**, with Chinese translations, auto machine-translation fallback, rule/history export, selective rollback, and search history.
+
 ## 特性 (Features)
 
 - **可视化配置**：浏览、搜索和调整 Carpet 规则，支持分类页签、快速切换和自定义输入。
