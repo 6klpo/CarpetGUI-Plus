@@ -465,7 +465,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         onMouseReleased(event.button());
         return super.mouseReleased(event);
     }
-     *///?} else {
+    //?} else {
     /*@Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         onMouseReleased(button);
