@@ -18,7 +18,6 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.FriendlyByteBuf;
 *///?}
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerPlayer;
 
 public class CarpetGUIServerPacketHandler {
@@ -160,7 +159,8 @@ public class CarpetGUIServerPacketHandler {
                                       FakePlayerManager manager, String name) {
       for (int delay : new int[]{3, 10}) {
          try {
-            server.tell(new TickTask(server.getTickCount() + delay, () -> {
+            java.util.concurrent.CompletableFuture.delayedExecutor(delay * 50L,
+                    java.util.concurrent.TimeUnit.MILLISECONDS).execute(() -> server.execute(() -> {
                try {
                   if (player.connection == null || !manager.isAllowed(player)) {
                      return;
