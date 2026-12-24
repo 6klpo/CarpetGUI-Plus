@@ -225,7 +225,10 @@ public final class RuleStackCommand {
             msg.append(Component.literal("\n")).append(Component.translatable("commands.rulestack.status.pending_warning", new Object[]{String.valueOf(pending.size())}));
          }
 
-         List<RuleLayer> layers = active.getLayers();
+         // Real layers only: getLayers() also carries the append-only
+         // history as synthetic layers for the GUI sync.
+         List<RuleLayer> layers = active.getRealLayers();
+         msg.append(Component.literal("\n")).append(Component.translatable("commands.rulestack.status.history", new Object[]{String.valueOf(m.getHistory().size())}));
          if (layers.isEmpty() && !active.hasFuture()) {
             msg.append(Component.literal("\n")).append(Component.translatable("commands.rulestack.status.empty_stack"));
          } else {
@@ -282,7 +285,7 @@ public final class RuleStackCommand {
             return 0;
          }
 
-         Optional<RuleLayer> found = mgr().getActivePrefab().getLayers().stream().filter((l) -> l.getId() == id).findFirst();
+         Optional<RuleLayer> found = mgr().getActivePrefab().getRealLayers().stream().filter((l) -> l.getId() == id).findFirst();
          if (found.isEmpty()) {
             failure(ctx, Component.translatable("commands.rulestack.show.not_found", new Object[]{String.valueOf(id)}));
             return 0;

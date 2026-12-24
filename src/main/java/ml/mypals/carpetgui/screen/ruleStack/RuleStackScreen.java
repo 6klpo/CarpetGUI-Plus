@@ -8,12 +8,12 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import ml.mypals.carpetgui.CarpetGUIClient;
 import ml.mypals.carpetgui.network.RuleData;
 import ml.mypals.carpetgui.network.client.CarpetGUIClientPacketHandler;
 import ml.mypals.carpetgui.network.client.RequestRuleStackPayload;
 import ml.mypals.carpetgui.network.server.RuleStackSyncPayload;
+import ml.mypals.carpetgui.ruleStack.RuleHistoryEntry;
 import ml.mypals.carpetgui.screen.ScreenTabBar;
 import ml.mypals.carpetgui.screen.ScreenUtils;
 import ml.mypals.carpetgui.ui.base.BaseOwoScreen;
@@ -45,8 +45,17 @@ import org.jetbrains.annotations.NotNull;
 
 public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("MM-dd HH:mm");
+   private static final DateTimeFormatter HISTORY_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+   /** History cards built per page; the rest load on demand so a huge history cannot stall opening the page. */
+   private static final int HISTORY_PAGE_SIZE = 100;
    public static RuleStackScreen INSTANCE = null;
    private Integer selectedLayerId = null;
+   /** True while the left pane shows the full append-only history (the default view). */
+   private boolean historyView = true;
+   /** History entries of the current sync, newest first. */
+   private List<HistoryView> currentHistory = List.of();
+   private int historyRendered = 0;
+   private FlowLayout historyMoreButton = null;
    private int pendingRefreshTicks = 0;
    private PrefabPanel prefabPanel;
    private LabelComponent prefabNameLabel;
@@ -276,7 +285,10 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    private void exportLayerHistory() {
       RuleStackData data = CarpetGUIClient.cachedRuleStackData;
       Minecraft mc = Minecraft.getInstance();
-      if (data == null || data.layers().isEmpty()) {
+      // Real committed layers only: history entries ride along in the same
+      // list as synthetic layers and must not be replayed as commands.
+      List<RuleStackSyncPayload.LayerInfo> realLayers = data == null ? List.of() : realLayers(data);
+      if (data == null || realLayers.isEmpty()) {
          if (mc.player != null) {
             //? if <26.1 {
             /*mc.player.displayClientMessage(Component.translatable("gui.export.none").withStyle(ChatFormatting.GOLD), true);
@@ -290,7 +302,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       java.util.List<String> lines = new java.util.ArrayList<>();
       lines.add("# RuleStack layer history - exported " + java.time.LocalDateTime.now());
       lines.add("# Layers are oldest first; apply top-to-bottom to replay the session.");
-      for (var layer : data.layers()) {
+      for (var layer : realLayers) {
          String layerTitle = "# layer #" + layer.id() + (layer.message().isEmpty() ? "" : " message: " + layer.message()) + " " + java.time.Instant.ofEpochMilli(layer.timestamp());
          lines.add(layerTitle);
          for (var change : layer.changes()) {
@@ -354,19 +366,23 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          if (data == null) {
             this.timelineLayout.child(UIComponents.label(Component.translatable("gui.rulestack.loading").withStyle(ChatFormatting.GRAY)));
          } else {
-            List<RuleStackSyncPayload.LayerInfo> layers = data.layers();
+            // data.layers() = real committed layers + append-only history
+            // as synthetic layers; separate them before rendering.
+            List<RuleStackSyncPayload.LayerInfo> layers = realLayers(data);
+            List<HistoryView> history = historyViews(data);
+            this.currentHistory = history;
             List<RuleStackSyncPayload.LayerInfo> futureLayers = data.futureLayers();
             boolean hasPending = !data.pendingChanges().isEmpty();
-            boolean hasFuture = !futureLayers.isEmpty();
-            int total = (hasPending ? 1 : 0) + futureLayers.size() + layers.size() + 1;
+            int historyTotal = history.isEmpty() ? 0 : history.get(0).total();
+            int total = 1 + (hasPending ? 1 : 0) + futureLayers.size() + layers.size() + 1;
             int pos = 0;
+            // Full history is the default view: every recorded change,
+            // newest first, including ones already undone/discarded.
+            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.history.all", new Object[]{String.valueOf(historyTotal)}).withStyle(ChatFormatting.GREEN), (Long)null, 0, this.historyView, false, pos < total - 1, RuleStackScreen.NodeStyle.HISTORY, this::selectHistory));
+            ++pos;
             if (hasPending) {
-               if (this.selectedLayerId == null) {
-                  this.selectedLayerId = -1;
-               }
-
-               boolean sel = Integer.valueOf(-1).equals(this.selectedLayerId);
-               this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.pending_changes", new Object[]{String.valueOf(data.pendingChanges().size())}).withStyle(ChatFormatting.YELLOW), (Long)null, data.pendingChanges().size(), sel, false, pos < total - 1, RuleStackScreen.NodeStyle.PENDING, this::selectPending));
+               boolean sel = !this.historyView && Integer.valueOf(-1).equals(this.selectedLayerId);
+               this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.pending_changes", new Object[]{String.valueOf(data.pendingChanges().size())}).withStyle(ChatFormatting.YELLOW), (Long)null, data.pendingChanges().size(), sel, pos > 0, pos < total - 1, RuleStackScreen.NodeStyle.PENDING, this::selectPending));
                ++pos;
             }
 
@@ -379,18 +395,14 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
                   label.append(Component.literal("\"" + layer.message() + "\"").withStyle(ChatFormatting.UNDERLINE));
                }
 
-               boolean sel = Integer.valueOf(layer.id()).equals(this.selectedLayerId);
+               boolean sel = !this.historyView && Integer.valueOf(layer.id()).equals(this.selectedLayerId);
                this.timelineLayout.child(this.timelineNode(label, layer.timestamp(), layer.changes().size(), sel, pos > 0, pos < total - 1, isNextRedo ? RuleStackScreen.NodeStyle.FUTURE_NEXT : RuleStackScreen.NodeStyle.FUTURE, () -> this.selectLayer(layer, true)));
                ++pos;
             }
 
             for(int i = layers.size() - 1; i >= 0; --i) {
                RuleStackSyncPayload.LayerInfo layer = (RuleStackSyncPayload.LayerInfo)layers.get(i);
-               if (this.selectedLayerId == null && i == layers.size() - 1 && !hasPending) {
-                  this.selectedLayerId = layer.id();
-               }
-
-               boolean sel = Integer.valueOf(layer.id()).equals(this.selectedLayerId);
+               boolean sel = !this.historyView && Integer.valueOf(layer.id()).equals(this.selectedLayerId);
                MutableComponent label = Component.literal("#" + layer.id() + " ").withStyle(ChatFormatting.YELLOW);
                if (!layer.message().isEmpty()) {
                   label.append(Component.literal("\"" + layer.message() + "\"").withStyle(ChatFormatting.UNDERLINE).withStyle(ChatFormatting.WHITE));
@@ -464,6 +476,8 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          dotColor = -15597807;
       } else if (style == RuleStackScreen.NodeStyle.PENDING) {
          dotColor = -338365;
+      } else if (style == RuleStackScreen.NodeStyle.HISTORY) {
+         dotColor = -16711936;
       } else {
          dotColor = -1431655766;
       }
@@ -507,7 +521,205 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       return entry;
    }
 
+   // ---- Append-only history (synthetic layers in data.layers()) ----
+
+   /** One decoded history entry; see RuleHistoryEntry for the encoding. */
+   private record HistoryView(long seq, String source, boolean undone, int total,
+                              String prefab, String detail,
+                              RuleStackSyncPayload.LayerInfo layer) {
+   }
+
+   private static boolean isHistoryLayer(RuleStackSyncPayload.LayerInfo layer) {
+      // Real layer ids are positive; history ids are -(seq + 1) <= -2.
+      return layer.id() <= -2 && layer.message() != null
+            && layer.message().startsWith(RuleHistoryEntry.SYNC_PREFIX);
+   }
+
+   private static List<RuleStackSyncPayload.LayerInfo> realLayers(RuleStackData data) {
+      List<RuleStackSyncPayload.LayerInfo> result = new java.util.ArrayList<>();
+      for (RuleStackSyncPayload.LayerInfo layer : data.layers()) {
+         if (!isHistoryLayer(layer)) {
+            result.add(layer);
+         }
+      }
+      return result;
+   }
+
+   /** History entries, newest first. Malformed encodings degrade to defaults instead of breaking the page. */
+   private static List<HistoryView> historyViews(RuleStackData data) {
+      List<HistoryView> result = new java.util.ArrayList<>();
+      List<RuleStackSyncPayload.LayerInfo> layers = data.layers();
+      for (int i = layers.size() - 1; i >= 0; --i) {
+         RuleStackSyncPayload.LayerInfo layer = layers.get(i);
+         if (!isHistoryLayer(layer)) {
+            continue;
+         }
+         String[] parts = layer.message().split("\\|", -1);
+         long seq = parts.length > 1 ? parseLong(parts[1], -layer.id() - 1L) : -layer.id() - 1L;
+         String source = parts.length > 2 ? parts[2] : "MANUAL";
+         boolean undone = parts.length > 3 && "1".equals(parts[3]);
+         int total = parts.length > 4 ? (int) parseLong(parts[4], 0L) : 0;
+         String prefab = parts.length > 5 ? decode(parts[5]) : "";
+         String detail = parts.length > 6 ? decode(parts[6]) : "";
+         result.add(new HistoryView(seq, source, undone, total, prefab, detail, layer));
+      }
+      return result;
+   }
+
+   private static long parseLong(String s, long fallback) {
+      try {
+         return Long.parseLong(s);
+      } catch (Exception e) {
+         return fallback;
+      }
+   }
+
+   private static String decode(String s) {
+      if (s == null || s.isEmpty()) {
+         return "";
+      }
+      try {
+         return new String(java.util.Base64.getUrlDecoder().decode(s),
+               java.nio.charset.StandardCharsets.UTF_8);
+      } catch (Exception e) {
+         return "";
+      }
+   }
+
+   private void selectHistory() {
+      this.selectedLayerId = null;
+      this.showHistory();
+      this.rebuildTimeline();
+   }
+
+   /**
+    * Full history in the left pane, newest first, inside the existing
+    * scroll container. Cards are built a page at a time (see
+    * HISTORY_PAGE_SIZE) so thousands of entries do not stall the page;
+    * "show more" appends the next page without rebuilding earlier cards.
+    */
+   private void showHistory() {
+      this.historyView = true;
+      this.pendingView = false;
+      this.pendingRuleKeys.clear();
+      this.selectedForUndo.clear();
+      this.historyRendered = 0;
+      this.historyMoreButton = null;
+      if (this.changesLayout == null) {
+         return;
+      }
+      this.changesLayout.clearChildren();
+      int total = this.currentHistory.isEmpty() ? 0 : this.currentHistory.get(0).total();
+      LabelComponent header = UIComponents.label(
+            Component.translatable("gui.rulestack.history.all", String.valueOf(total))
+                  .withStyle(ChatFormatting.GREEN));
+      header.carpetGUI$margins(Insets.bottom(3));
+      this.changesLayout.child(header);
+      if (total > this.currentHistory.size()) {
+         // Server caps the synced tail; persisted history is complete.
+         LabelComponent note = UIComponents.label(
+               Component.translatable("gui.rulestack.history.truncated",
+                     String.valueOf(this.currentHistory.size()), String.valueOf(total))
+                     .withStyle(ChatFormatting.GOLD));
+         note.carpetGUI$margins(Insets.bottom(3));
+         this.changesLayout.child(note);
+      }
+      if (this.currentHistory.isEmpty()) {
+         this.changesLayout.child(UIComponents.label(
+               Component.translatable("gui.rulestack.history.empty").withStyle(ChatFormatting.WHITE)));
+         return;
+      }
+      this.appendHistoryPage();
+   }
+
+   private void appendHistoryPage() {
+      int from = this.historyRendered;
+      int to = Math.min(this.currentHistory.size(), from + HISTORY_PAGE_SIZE);
+      for (int i = from; i < to; ++i) {
+         this.changesLayout.child(this.historyCard(this.currentHistory.get(i)));
+      }
+      this.historyRendered = to;
+      if (to < this.currentHistory.size()) {
+         int remaining = this.currentHistory.size() - to;
+         this.historyMoreButton = ScreenUtils.btn(
+               Component.translatable("gui.rulestack.history.more", String.valueOf(remaining)),
+               Sizing.fill(100), Sizing.fixed(16), () -> {
+                  if (this.historyMoreButton != null) {
+                     this.changesLayout.removeChild(this.historyMoreButton);
+                     this.historyMoreButton = null;
+                  }
+                  this.appendHistoryPage();
+               });
+         this.changesLayout.child(this.historyMoreButton);
+      }
+   }
+
+   private FlowLayout historyCard(HistoryView entry) {
+      FlowLayout card = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+      card.surface(UITheme.panel().and(Surface.outline(301989887)));
+      card.padding(Insets.of(4, 4, 7, 7));
+      card.carpetGUI$margins(Insets.bottom(1));
+      if (entry.layer().changes().isEmpty()) {
+         return card;
+      }
+      RuleStackSyncPayload.ChangeInfo c = entry.layer().changes().get(0);
+      String managerId = c.managerId();
+      if (managerId.startsWith("gamerule")) {
+         managerId = managerId.split("\\$")[0];
+      }
+      FlowLayout nameLabel = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+      nameLabel.gap(5);
+      nameLabel.verticalAlignment(VerticalAlignment.CENTER);
+      String translatedName = c.ruleName();
+      if (CarpetGUIClient.cachedCompleteRules.containsKey(c.ruleName())) {
+         RuleData ruleData = (RuleData)CarpetGUIClient.cachedCompleteRules.get(c.ruleName());
+         translatedName = ruleData.localName;
+         nameLabel.tooltip(ScreenUtils.buildTooltip(ruleData, ""));
+      }
+      nameLabel.child(UIComponents.label(Component.literal(
+            (entry.undone() ? "§7" : "") + translatedName)));
+      nameLabel.child(UIComponents.label(Component.literal("[" + managerId + "]").withStyle(ChatFormatting.BLUE)));
+      nameLabel.child(UIComponents.label(sourceLabel(entry.source())));
+      if (entry.undone()) {
+         nameLabel.child(UIComponents.label(
+               Component.translatable("gui.rulestack.history.undone").withStyle(ChatFormatting.RED)));
+      }
+      card.child(nameLabel);
+      StringBuilder meta = new StringBuilder(
+            HISTORY_FMT.format(LocalDateTime.ofInstant(
+                  Instant.ofEpochMilli(entry.layer().timestamp()), ZoneId.systemDefault())));
+      if (!entry.prefab().isEmpty()) {
+         meta.append("  ").append(entry.prefab());
+      }
+      if (!entry.detail().isEmpty()) {
+         meta.append("  ").append(entry.detail());
+      }
+      FlowLayout metaRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+      metaRow.padding(Insets.top(2));
+      metaRow.child(UIComponents.label(Component.literal(meta.toString()).withStyle(ChatFormatting.DARK_GRAY)));
+      card.child(metaRow);
+      FlowLayout valRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+      valRow.gap(5);
+      valRow.verticalAlignment(VerticalAlignment.CENTER);
+      valRow.padding(Insets.top(3));
+      valRow.child(this.valueLabel(c.prevValue(), c.prevIsDefault(), entry.undone() ? "§7" : "§c"));
+      valRow.child(UIComponents.label(Component.literal("->")));
+      valRow.child(this.valueLabel(c.newValue(), c.newIsDefault(), entry.undone() ? "§7" : "§a"));
+      card.child(valRow);
+      return card;
+   }
+
+   private static Component sourceLabel(String source) {
+      return switch (source == null ? "" : source) {
+         case "PREFAB" -> Component.translatable("gui.rulestack.history.source.prefab").withStyle(ChatFormatting.GOLD);
+         case "ROLLBACK" -> Component.translatable("gui.rulestack.history.source.rollback").withStyle(ChatFormatting.LIGHT_PURPLE);
+         case "REDO" -> Component.translatable("gui.rulestack.history.source.redo").withStyle(ChatFormatting.AQUA);
+         default -> Component.translatable("gui.rulestack.history.source.manual").withStyle(ChatFormatting.GRAY);
+      };
+   }
+
    private void selectLayer(RuleStackSyncPayload.LayerInfo layer, boolean isFuture) {
+      this.historyView = false;
       this.selectedLayerId = layer.id();
       this.rebuildTimeline();
       MutableComponent header = Component.literal("#" + layer.id() + " ").withStyle(ChatFormatting.YELLOW);
@@ -524,6 +736,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private void selectPending() {
+      this.historyView = false;
       this.selectedLayerId = -1;
       this.rebuildTimeline();
       RuleStackData data = CarpetGUIClient.cachedRuleStackData;
@@ -542,6 +755,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       // header text for the Chinese word for "uncommitted", which broke
       // the selective-rollback checkboxes in every other language.)
       this.pendingView = pendingView;
+      this.historyView = false;
       this.pendingRuleKeys.clear();
       if (!keepSelection) {
          this.selectedForUndo.clear();
@@ -661,39 +875,21 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          this.fillPrefabList();
       }
 
+      // Default to the full history view on every sync: the record page
+      // shows all recorded changes (newest first), not just the latest
+      // pending diff. Pending/layer views are one timeline click away,
+      // and selective undo still works from the pending view.
       this.selectedLayerId = null;
+      this.historyView = true;
       this.rebuildTimeline();
-      if (data != null && this.selectedLayerId != null) {
-         if (this.selectedLayerId == -1) {
-            if (data.pendingChanges().isEmpty()) {
-               this.selectedLayerId = null;
-               this.clearChangesPane();
-            } else {
-               this.selectPending();
-            }
-         } else {
-            int id = this.selectedLayerId;
-            Optional<RuleStackSyncPayload.LayerInfo> found = data.layers().stream().filter((l) -> l.id() == id).findFirst();
-            if (found.isPresent()) {
-               this.selectLayer((RuleStackSyncPayload.LayerInfo)found.get(), false);
-               return;
-            }
-
-            Optional<RuleStackSyncPayload.LayerInfo> foundFuture = data.futureLayers().stream().filter((l) -> l.id() == id).findFirst();
-            if (foundFuture.isPresent()) {
-               this.selectLayer((RuleStackSyncPayload.LayerInfo)foundFuture.get(), true);
-               return;
-            }
-
-            this.selectedLayerId = null;
-            this.clearChangesPane();
-         }
-
+      if (data != null) {
+         this.showHistory();
       }
    }
 
    private void clearChangesPane() {
       this.pendingView = false;
+      this.historyView = false;
       this.pendingRuleKeys.clear();
       if (this.changesHeaderLabel != null) {
          this.changesHeaderLabel.text(Component.translatable("gui.rulestack.select_layer"));
@@ -738,10 +934,11 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       HEAD,
       BASE,
       FUTURE,
-      FUTURE_NEXT;
+      FUTURE_NEXT,
+      HISTORY;
 
       private static NodeStyle[] $values() {
-         return new NodeStyle[]{NORMAL, PENDING, HEAD, BASE, FUTURE, FUTURE_NEXT};
+         return new NodeStyle[]{NORMAL, PENDING, HEAD, BASE, FUTURE, FUTURE_NEXT, HISTORY};
       }
    }
 }

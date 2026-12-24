@@ -18,6 +18,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.FriendlyByteBuf;
 *///?}
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerPlayer;
 
 public class CarpetGUIServerPacketHandler {
@@ -77,33 +78,105 @@ public class CarpetGUIServerPacketHandler {
          }
          switch (payload.action()) {
             case FakePlayerActionPayload.ACTION_SPAWN -> {
+               manager.returnCursorIfOtherBot(player, name);
                String notice = manager.spawn(player, name);
                sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), notice, name));
                sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
+               // The bot may only become visible in the player list a few
+               // ticks after the spawn command returns; re-sync shortly
+               // after instead of leaving the page stale until a manual
+               // refresh (the client also polls once a second).
+               scheduleResync(server, player, manager, name);
             }
             case FakePlayerActionPayload.ACTION_KILL -> {
+               // Held cursor stack goes back before the bot leaves, while
+               // its source slot still exists.
+               manager.returnCursor(player);
                String notice = manager.kill(name);
                sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), notice, name));
                sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
+               scheduleResync(server, player, manager, name);
             }
             case FakePlayerActionPayload.ACTION_DELETE_RECORD -> {
                String notice = manager.deleteRecord(name);
                sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), notice, name));
+               scheduleResync(server, player, manager, name);
             }
-            case FakePlayerActionPayload.ACTION_INVENTORY ->
+            case FakePlayerActionPayload.ACTION_INVENTORY -> {
+               // Opening another bot's page returns a held stack; polling
+               // the same bot's page must not (the cursor is in use).
+               manager.returnCursorIfOtherBot(player, name);
                sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
+            }
             case FakePlayerActionPayload.ACTION_TAKE_FROM_BOT -> {
+               manager.returnCursor(player);
                String notice = manager.transfer(player, name, true, payload.slot(), payload.half());
                sendFakePlayerInventory(player, manager.inventoryPayload(player, name, notice));
             }
             case FakePlayerActionPayload.ACTION_GIVE_TO_BOT -> {
+               manager.returnCursor(player);
                String notice = manager.transfer(player, name, false, payload.slot(), payload.half());
                sendFakePlayerInventory(player, manager.inventoryPayload(player, name, notice));
+            }
+            case FakePlayerActionPayload.ACTION_TRANSFER_BATCH -> {
+               String notice = manager.transferBatch(player, name, payload.slots());
+               sendFakePlayerInventory(player, manager.inventoryPayload(player, name, notice));
+            }
+            case FakePlayerActionPayload.ACTION_CLICK_SLOT -> {
+               String notice = manager.clickSlot(player, name, payload.slot(), payload.half());
+               sendFakePlayerInventory(player, manager.inventoryPayload(player, name, notice));
+            }
+            case FakePlayerActionPayload.ACTION_DRAG_DISTRIBUTE -> {
+               String notice = manager.dragDistribute(player, name, payload.slots(), payload.half());
+               sendFakePlayerInventory(player, manager.inventoryPayload(player, name, notice));
+            }
+            case FakePlayerActionPayload.ACTION_BOT_COMMAND -> {
+               String notice = manager.botCommand(name, payload.slot());
+               sendFakePlayerInventory(player, manager.inventoryPayload(player, name, notice));
+               // Sneak / continuous states settle a tick later; re-sync so
+               // toggle buttons calibrate against the real bot state.
+               scheduleResync(server, player, manager, name);
+            }
+            case FakePlayerActionPayload.ACTION_RETURN_CURSOR -> {
+               manager.returnCursor(player);
+               if (!name.isEmpty()) {
+                  sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
+               }
             }
             default -> sendFakePlayers(player,
                     new FakePlayersSyncPayload(manager.listBots(), "gui.bots.notice.unknown_action", name));
          }
       });
+   }
+
+   /**
+    * Re-send the bot list + open inventory a few ticks after an action
+    * whose effect (join/leave, sneak state) may only be visible then.
+    * Two beats (3 and 10 ticks) cover slow joins without spamming: each
+    * is one small list packet plus one inventory snapshot, and only for
+    * the player who pressed the button.
+    */
+   private static void scheduleResync(MinecraftServer server, ServerPlayer player,
+                                      FakePlayerManager manager, String name) {
+      for (int delay : new int[]{3, 10}) {
+         try {
+            server.tell(new TickTask(server.getTickCount() + delay, () -> {
+               try {
+                  if (player.connection == null || !manager.isAllowed(player)) {
+                     return;
+                  }
+                  sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), "", ""));
+                  if (name != null && !name.isEmpty()) {
+                     sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
+                  }
+               } catch (Exception ignored) {
+                  // Player left / server stopping: nothing to sync to.
+               }
+            }));
+         } catch (Exception ignored) {
+            // Server already shutting down; the immediate sync was sent.
+         }
+      }
    }
 
    private static void sendFakePlayers(ServerPlayer player, FakePlayersSyncPayload payload) {

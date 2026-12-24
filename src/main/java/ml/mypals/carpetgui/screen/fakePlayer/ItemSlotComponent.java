@@ -22,6 +22,8 @@ import net.minecraft.world.item.Items;
 public class ItemSlotComponent extends BaseUIComponent {
     private final ItemStack stack;
     private final String placeholder;
+    /** Lit while this slot is part of an in-progress drag / shift-sweep. */
+    private boolean dragHighlight = false;
 
     public ItemSlotComponent(FakePlayerInventoryPayload.SlotInfo info, String placeholder) {
         this.placeholder = placeholder;
@@ -38,7 +40,11 @@ public class ItemSlotComponent extends BaseUIComponent {
         }
     }
 
-    private static ItemStack toStack(FakePlayerInventoryPayload.SlotInfo info) {
+    public void setDragHighlight(boolean highlight) {
+        this.dragHighlight = highlight;
+    }
+
+    public static ItemStack toStack(FakePlayerInventoryPayload.SlotInfo info) {
         if (info == null || info.itemId() == null || info.itemId().isEmpty() || info.count() <= 0) {
             return ItemStack.EMPTY;
         }
@@ -70,9 +76,10 @@ public class ItemSlotComponent extends BaseUIComponent {
 
     @Override
     public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
-        graphics.fill(this.x, this.y, this.x + this.width, this.y + this.height, UITheme.BG_INSET);
+        graphics.fill(this.x, this.y, this.x + this.width, this.y + this.height,
+                this.dragHighlight ? UITheme.BORDER_ACCENT : UITheme.BG_INSET);
         graphics.drawRectOutline(this.x, this.y, this.width, this.height,
-                this.hovered ? UITheme.BORDER_ACCENT : UITheme.BORDER_SUBTLE);
+                this.hovered || this.dragHighlight ? UITheme.BORDER_ACCENT : UITheme.BORDER_SUBTLE);
         if (!this.stack.isEmpty()) {
             //? if <26.1 {
             /*graphics.renderItem(this.stack, this.x + 1, this.y + 1);

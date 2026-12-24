@@ -11,12 +11,15 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import ml.mypals.carpetgui.CarpetGUI;
 import ml.mypals.carpetgui.network.server.FakePlayerInventoryPayload;
 import ml.mypals.carpetgui.network.server.FakePlayersSyncPayload;
@@ -50,6 +53,52 @@ public class FakePlayerManager {
     private final MinecraftServer server;
     private final Path saveFile;
     private final Map<String, FakePlayerRecord> records = new LinkedHashMap<>();
+    /**
+     * Real stacks currently held on a requesting player's mouse cursor in
+     * the bot inventory page, keyed by that player's UUID. The stack was
+     * physically removed from its source slot, so it exists exactly once:
+     * here, in a slot, in an inventory, or dropped in the world. Every
+     * exit path (close screen, switch bot, kill, disconnect, shutdown)
+     * returns it; see {@link #returnCursor(ServerPlayer)}.
+     */
+    private final Map<UUID, CursorState> cursors = new HashMap<>();
+    /** Continuous-action toggles we started via /player, per bot name. */
+    private final Map<String, BotActionState> actionStates = new HashMap<>();
+
+    // Sub-command codes for ACTION_BOT_COMMAND (slot field of the payload).
+    public static final int CMD_ATTACK_ONCE = 0;
+    public static final int CMD_ATTACK_CONTINUOUS = 1;
+    public static final int CMD_ATTACK_STOP = 2;
+    public static final int CMD_USE_ONCE = 3;
+    public static final int CMD_USE_CONTINUOUS = 4;
+    public static final int CMD_USE_STOP = 5;
+    public static final int CMD_SNEAK = 6;
+    public static final int CMD_UNSNEAK = 7;
+    public static final int CMD_JUMP = 8;
+    public static final int CMD_DROP = 9;
+    public static final int CMD_SWAP_HANDS = 10;
+    public static final int CMD_STOP_ALL = 11;
+
+    /** Encoded slot ids: bot 0-40 as-is, requesting player 100-135. */
+    public static final int PLAYER_SLOT_OFFSET = 100;
+
+    private static final class CursorState {
+        final String botName;
+        int sourceEncodedSlot;
+        ItemStack stack;
+
+        CursorState(String botName, int sourceEncodedSlot, ItemStack stack) {
+            this.botName = botName;
+            this.sourceEncodedSlot = sourceEncodedSlot;
+            this.stack = stack;
+        }
+    }
+
+    private static final class BotActionState {
+        boolean attackContinuous;
+        boolean useContinuous;
+        boolean sneaking;
+    }
     /**
      * Set when the save file existed but could not be loaded AND could not be
      * backed up: saving is then blocked so the original file is never
@@ -124,6 +173,8 @@ public class FakePlayerManager {
         if (!isFakePlayer(player)) {
             return;
         }
+        // A (re)spawned bot starts with no continuous actions.
+        actionStates.remove(player.getName().getString());
         FakePlayerRecord record = records.computeIfAbsent(player.getName().getString(), FakePlayerRecord::new);
         updateFromPlayer(record, player);
         record.lastJoin = System.currentTimeMillis();
@@ -131,9 +182,14 @@ public class FakePlayerManager {
     }
 
     public void onLeave(ServerPlayer player) {
+        // Disconnect hook fires for every player, not just bots: a real
+        // player leaving with a stack on the GUI cursor gets it back into
+        // their inventory / the bot slot before their data is saved.
+        returnCursor(player);
         if (!isFakePlayer(player)) {
             return;
         }
+        actionStates.remove(player.getName().getString());
         FakePlayerRecord record = records.computeIfAbsent(player.getName().getString(), FakePlayerRecord::new);
         updateFromPlayer(record, player);
         record.lastLeave = System.currentTimeMillis();
@@ -142,6 +198,14 @@ public class FakePlayerManager {
 
     /** Called when the server closes so still-online bots keep their spot. */
     public void recordAllOnlineAsLeft() {
+        // Shutdown: nobody keeps a cursor stack in limbo.
+        for (UUID owner : new ArrayList<>(cursors.keySet())) {
+            ServerPlayer player = server.getPlayerList().getPlayer(owner);
+            if (player != null) {
+                returnCursor(player);
+            }
+        }
+        cursors.clear();
         boolean changed = false;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (isFakePlayer(player)) {
@@ -235,9 +299,16 @@ public class FakePlayerManager {
                     safeDimension(spot.dimension), safeGameMode(spot.gameMode));
         }
         execute(command);
+        actionStates.remove(name);
+        // Carpet's spawn is not guaranteed to be visible in the player
+        // list in the same tick the command returns (join handling can lag
+        // a tick or two), so "not online yet" must not be reported as a
+        // hard failure: the delayed re-sync + client polling confirm the
+        // real outcome a moment later, and a genuinely failed spawn (e.g.
+        // commandPlayer rule off) simply stays offline in the list.
         return findOnlineBot(name) != null
                 ? "gui.bots.notice.spawned"
-                : "gui.bots.notice.spawn_failed";
+                : "gui.bots.notice.spawn_pending";
     }
 
     public String kill(String name) {
@@ -253,6 +324,7 @@ public class FakePlayerManager {
         record.lastLeave = System.currentTimeMillis();
         save();
         execute("player " + name + " kill");
+        actionStates.remove(name);
         return "gui.bots.notice.killed";
     }
 
@@ -292,29 +364,52 @@ public class FakePlayerManager {
     public FakePlayerInventoryPayload inventoryPayload(ServerPlayer requester, String name, String noticeKey) {
         if (!isValidName(name)) {
             return new FakePlayerInventoryPayload(name == null ? "" : name, false, List.of(),
-                    snapshot(requester, false), "gui.bots.notice.invalid_name");
+                    snapshot(requester, false), "gui.bots.notice.invalid_name",
+                    emptyCursor(), false, false, false);
         }
         ServerPlayer bot = findOnlineBot(name);
         List<FakePlayerInventoryPayload.SlotInfo> botSlots = bot != null
                 ? snapshot(bot, true) : List.of();
+        BotActionState state = actionStates.get(name);
+        boolean sneaking = (state != null && state.sneaking)
+                || (bot != null && bot.isShiftKeyDown());
         return new FakePlayerInventoryPayload(name, bot != null, botSlots,
-                snapshot(requester, false), noticeKey == null ? "" : noticeKey);
+                snapshot(requester, false), noticeKey == null ? "" : noticeKey,
+                cursorInfo(requester, name),
+                state != null && state.attackContinuous,
+                state != null && state.useContinuous,
+                sneaking);
+    }
+
+    private static FakePlayerInventoryPayload.SlotInfo emptyCursor() {
+        return new FakePlayerInventoryPayload.SlotInfo(-1, "", 0, "");
+    }
+
+    private FakePlayerInventoryPayload.SlotInfo cursorInfo(ServerPlayer requester, String name) {
+        CursorState cursor = cursors.get(requester.getUUID());
+        if (cursor == null || !cursor.botName.equals(name)
+                || cursor.stack == null || cursor.stack.isEmpty()) {
+            return emptyCursor();
+        }
+        return slotInfo(-1, cursor.stack);
+    }
+
+    private static FakePlayerInventoryPayload.SlotInfo slotInfo(int slot, ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return new FakePlayerInventoryPayload.SlotInfo(slot, "", 0, "");
+        }
+        Object key = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        return new FakePlayerInventoryPayload.SlotInfo(slot,
+                key == null ? "" : key.toString(),
+                stack.getCount(),
+                stack.getHoverName().getString());
     }
 
     private List<FakePlayerInventoryPayload.SlotInfo> snapshot(ServerPlayer player, boolean botSide) {
         int size = botSide ? 41 : 36;
         List<FakePlayerInventoryPayload.SlotInfo> slots = new ArrayList<>(size);
         for (int slot = 0; slot < size; slot++) {
-            ItemStack stack = getSlotStack(player, slot);
-            if (stack == null || stack.isEmpty()) {
-                slots.add(new FakePlayerInventoryPayload.SlotInfo(slot, "", 0, ""));
-            } else {
-                Object key = BuiltInRegistries.ITEM.getKey(stack.getItem());
-                slots.add(new FakePlayerInventoryPayload.SlotInfo(slot,
-                        key == null ? "" : key.toString(),
-                        stack.getCount(),
-                        stack.getHoverName().getString()));
-            }
+            slots.add(slotInfo(slot, getSlotStack(player, slot)));
         }
         return slots;
     }
@@ -369,6 +464,13 @@ public class FakePlayerManager {
         if (slot < 0 || slot > maxSlot) {
             return "gui.bots.notice.invalid_slot";
         }
+        return transferOne(requester, bot, fromBot, slot, half);
+    }
+
+    /** One whole/half stack move; caller validated name, bot and slot. */
+    private String transferOne(ServerPlayer requester, ServerPlayer bot,
+                               boolean fromBot, int slot, boolean half) {
+        String name = bot.getName().getString();
         try {
             ServerPlayer sourceOwner = fromBot ? bot : requester;
             ItemStack source = getSlotStack(sourceOwner, slot);
@@ -414,6 +516,392 @@ public class FakePlayerManager {
             CarpetGUI.LOGGER.error("[FakePlayers] Transfer failed for bot {}", name, e);
             return "gui.bots.notice.transfer_failed";
         }
+    }
+
+
+    // ------------------------------------------- batch / cursor / actions
+
+    /** Decode an encoded slot id; returns {botSide ? 1 : 0, slot} or null. */
+    private static int[] decodeSlot(int encoded) {
+        if (encoded >= 0 && encoded <= 40) {
+            return new int[]{1, encoded};
+        }
+        if (encoded >= PLAYER_SLOT_OFFSET && encoded <= PLAYER_SLOT_OFFSET + 35) {
+            return new int[]{0, encoded - PLAYER_SLOT_OFFSET};
+        }
+        return null;
+    }
+
+    private static ServerPlayer ownerOf(ServerPlayer requester, ServerPlayer bot, int[] decoded) {
+        return decoded[0] == 1 ? bot : requester;
+    }
+
+    /**
+     * Equipment rules for placing a stack into a slot: armor slots only
+     * take their matching piece, the offhand takes anything (vanilla),
+     * every main-inventory slot takes anything.
+     */
+    private static boolean canPlace(ServerPlayer bot, int[] decoded, ItemStack stack) {
+        if (decoded[0] == 0 || decoded[1] <= 35 || decoded[1] == 40) {
+            return true;
+        }
+        EquipmentSlot equipment = equipmentSlotFor(decoded[1]);
+        return equipment != null && bot.getEquipmentSlotForItem(stack) == equipment;
+    }
+
+    /**
+     * Shift-click / shift-sweep / take-all / give-all: move the whole stack
+     * of every listed slot to the other inventory. Direction is per slot
+     * (bot slot -> player, player slot -> bot), duplicates in the list are
+     * ignored so one sweep can never trigger a slot twice, and each item
+     * goes through the same capacity-checked move as a single transfer.
+     */
+    public String transferBatch(ServerPlayer requester, String name, List<Integer> encodedSlots) {
+        if (!isValidName(name)) {
+            return "gui.bots.notice.invalid_name";
+        }
+        ServerPlayer bot = findOnlineBot(name);
+        if (bot == null) {
+            return "gui.bots.notice.not_online";
+        }
+        // Sweeping while holding a cursor stack would be ambiguous; put the
+        // held stack back first so nothing is ever in two places at once.
+        returnCursor(requester);
+        boolean movedAny = false;
+        boolean blocked = false;
+        Set<Integer> seen = new LinkedHashSet<>();
+        if (encodedSlots != null) {
+            for (int encoded : encodedSlots) {
+                if (!seen.add(encoded) || seen.size() > 77) {
+                    continue;
+                }
+                int[] decoded = decodeSlot(encoded);
+                if (decoded == null) {
+                    continue;
+                }
+                String notice = transferOne(requester, bot, decoded[0] == 1, decoded[1], false);
+                if (notice.isEmpty() || "gui.bots.notice.partially_moved".equals(notice)) {
+                    movedAny = true;
+                }
+                if ("gui.bots.notice.destination_full".equals(notice)
+                        || "gui.bots.notice.partially_moved".equals(notice)) {
+                    blocked = true;
+                }
+            }
+        }
+        if (!blocked) {
+            return "";
+        }
+        return movedAny ? "gui.bots.notice.partially_moved" : "gui.bots.notice.destination_full";
+    }
+
+    /**
+     * Vanilla container click against the server-held cursor stack.
+     * Left: pick up whole stack / place all / merge same item / swap
+     * different items. Right: pick up half (rounded up) / place one.
+     * The cursor stack is the real stack removed from its source slot, so
+     * counts are conserved exactly; nothing is copied into existence.
+     */
+    public String clickSlot(ServerPlayer requester, String name, int encoded, boolean right) {
+        if (!isValidName(name)) {
+            return "gui.bots.notice.invalid_name";
+        }
+        ServerPlayer bot = findOnlineBot(name);
+        if (bot == null) {
+            return "gui.bots.notice.not_online";
+        }
+        int[] decoded = decodeSlot(encoded);
+        if (decoded == null) {
+            return "gui.bots.notice.invalid_slot";
+        }
+        returnCursorIfOtherBot(requester, name);
+        try {
+            ServerPlayer owner = ownerOf(requester, bot, decoded);
+            ItemStack slotStack = getSlotStack(owner, decoded[1]);
+            CursorState cursor = cursors.get(requester.getUUID());
+            if (cursor == null || cursor.stack == null || cursor.stack.isEmpty()) {
+                cursors.remove(requester.getUUID());
+                if (slotStack == null || slotStack.isEmpty()) {
+                    return "";
+                }
+                int amount = right ? (slotStack.getCount() + 1) / 2 : slotStack.getCount();
+                ItemStack held;
+                if (amount >= slotStack.getCount()) {
+                    held = slotStack;
+                    setSlotStack(owner, decoded[1], ItemStack.EMPTY);
+                } else {
+                    held = slotStack.split(amount);
+                }
+                cursors.put(requester.getUUID(), new CursorState(name, encoded, held));
+            } else {
+                ItemStack held = cursor.stack;
+                if (!canPlace(bot, decoded, held)) {
+                    return "gui.bots.notice.cannot_place";
+                }
+                if (slotStack == null || slotStack.isEmpty()) {
+                    int amount = right ? 1 : held.getCount();
+                    if (amount >= held.getCount()) {
+                        setSlotStack(owner, decoded[1], held);
+                        cursors.remove(requester.getUUID());
+                    } else {
+                        setSlotStack(owner, decoded[1], held.split(amount));
+                    }
+                } else if (sameItem(slotStack, held)) {
+                    int room = Math.min(held.getMaxStackSize(), slotStack.getMaxStackSize())
+                            - slotStack.getCount();
+                    if (room <= 0) {
+                        return "";
+                    }
+                    int amount = Math.min(right ? 1 : held.getCount(), room);
+                    slotStack.grow(amount);
+                    held.shrink(amount);
+                    if (held.isEmpty()) {
+                        cursors.remove(requester.getUUID());
+                    }
+                } else {
+                    if (right) {
+                        // Vanilla: right-clicking a different item does nothing.
+                        return "";
+                    }
+                    setSlotStack(owner, decoded[1], held);
+                    cursor.stack = slotStack;
+                    cursor.sourceEncodedSlot = encoded;
+                }
+            }
+            afterTransfer(requester, bot);
+            return "";
+        } catch (Exception e) {
+            CarpetGUI.LOGGER.error("[FakePlayers] Click failed for bot {}", name, e);
+            return "gui.bots.notice.transfer_failed";
+        }
+    }
+
+    /**
+     * Release after dragging the cursor stack over slots. Left drag splits
+     * the stack evenly over the eligible slots (remainder stays on the
+     * cursor; fewer items than slots puts one in each of the first slots).
+     * Right drag puts one in each slot until the cursor runs out. Only
+     * empty or same-item slots with room, passing the equipment rules, are
+     * eligible; placements are computed in full before any item moves.
+     */
+    public String dragDistribute(ServerPlayer requester, String name,
+                                 List<Integer> encodedSlots, boolean right) {
+        if (!isValidName(name)) {
+            return "gui.bots.notice.invalid_name";
+        }
+        ServerPlayer bot = findOnlineBot(name);
+        if (bot == null) {
+            return "gui.bots.notice.not_online";
+        }
+        CursorState cursor = cursors.get(requester.getUUID());
+        if (cursor == null || !cursor.botName.equals(name)
+                || cursor.stack == null || cursor.stack.isEmpty()) {
+            return "";
+        }
+        try {
+            ItemStack held = cursor.stack;
+            // First pass: eligible slots with their room, in drag order.
+            List<int[]> eligible = new ArrayList<>(); // {encoded, room}
+            Set<Integer> seen = new LinkedHashSet<>();
+            if (encodedSlots != null) {
+                for (int encoded : encodedSlots) {
+                    if (!seen.add(encoded) || seen.size() > 77) {
+                        continue;
+                    }
+                    int[] decoded = decodeSlot(encoded);
+                    if (decoded == null || !canPlace(bot, decoded, held)) {
+                        continue;
+                    }
+                    ItemStack slotStack = getSlotStack(ownerOf(requester, bot, decoded), decoded[1]);
+                    int room;
+                    if (slotStack == null || slotStack.isEmpty()) {
+                        room = held.getMaxStackSize();
+                    } else if (sameItem(slotStack, held)) {
+                        room = Math.min(held.getMaxStackSize(), slotStack.getMaxStackSize())
+                                - slotStack.getCount();
+                    } else {
+                        continue;
+                    }
+                    if (room > 0) {
+                        eligible.add(new int[]{encoded, room});
+                    }
+                }
+            }
+            if (eligible.isEmpty()) {
+                return "";
+            }
+            // Second pass: exact placement amounts, capped by room and by
+            // what the cursor actually holds.
+            int total = held.getCount();
+            int perSlot = right ? 1 : total / eligible.size();
+            List<int[]> placements = new ArrayList<>(); // {encoded, amount}
+            int remaining = total;
+            for (int[] entry : eligible) {
+                if (remaining <= 0) {
+                    break;
+                }
+                int amount = perSlot == 0 ? 1 : Math.min(perSlot, entry[1]);
+                amount = Math.min(amount, remaining);
+                if (amount > 0) {
+                    placements.add(new int[]{entry[0], amount});
+                    remaining -= amount;
+                }
+            }
+            // Apply: split/grow/shrink conserve the total count exactly.
+            for (int[] placement : placements) {
+                int[] decoded = decodeSlot(placement[0]);
+                ServerPlayer owner = ownerOf(requester, bot, decoded);
+                ItemStack slotStack = getSlotStack(owner, decoded[1]);
+                if (slotStack == null || slotStack.isEmpty()) {
+                    setSlotStack(owner, decoded[1], held.split(placement[1]));
+                } else {
+                    slotStack.grow(placement[1]);
+                    held.shrink(placement[1]);
+                }
+            }
+            if (held.isEmpty()) {
+                cursors.remove(requester.getUUID());
+            }
+            afterTransfer(requester, bot);
+            return "";
+        } catch (Exception e) {
+            CarpetGUI.LOGGER.error("[FakePlayers] Drag failed for bot {}", name, e);
+            return "gui.bots.notice.transfer_failed";
+        }
+    }
+
+    /** Return the held stack when it belongs to a different bot's page. */
+    public void returnCursorIfOtherBot(ServerPlayer requester, String name) {
+        CursorState cursor = cursors.get(requester.getUUID());
+        if (cursor != null && !cursor.botName.equals(name)) {
+            returnCursor(requester);
+        }
+    }
+
+    /**
+     * Give the cursor stack back, never voiding it: source slot first
+     * (whole, or merged as far as it fits), then the player's inventory,
+     * and only if both are completely full is the remainder dropped at
+     * the player's feet in the world.
+     */
+    public void returnCursor(ServerPlayer requester) {
+        CursorState cursor = cursors.remove(requester.getUUID());
+        if (cursor == null || cursor.stack == null || cursor.stack.isEmpty()) {
+            return;
+        }
+        ItemStack held = cursor.stack;
+        try {
+            int[] decoded = decodeSlot(cursor.sourceEncodedSlot);
+            ServerPlayer bot = findOnlineBot(cursor.botName);
+            ServerPlayer owner = decoded == null ? null
+                    : decoded[0] == 1 ? bot : requester;
+            if (owner != null && canPlace(bot != null ? bot : requester, decoded, held)) {
+                ItemStack slotStack = getSlotStack(owner, decoded[1]);
+                if (slotStack == null || slotStack.isEmpty()) {
+                    setSlotStack(owner, decoded[1], held);
+                    held = ItemStack.EMPTY;
+                } else if (sameItem(slotStack, held)) {
+                    int room = Math.min(held.getMaxStackSize(), slotStack.getMaxStackSize())
+                            - slotStack.getCount();
+                    int amount = Math.min(room, held.getCount());
+                    if (amount > 0) {
+                        slotStack.grow(amount);
+                        held.shrink(amount);
+                    }
+                }
+            }
+            if (!held.isEmpty()) {
+                int inserted = insertInto(requester.getInventory(), held.copy());
+                if (inserted > 0) {
+                    held.shrink(inserted);
+                }
+            }
+            if (!held.isEmpty()) {
+                requester.drop(held, false);
+            }
+            requester.getInventory().setChanged();
+            requester.inventoryMenu.broadcastChanges();
+            if (bot != null) {
+                bot.getInventory().setChanged();
+            }
+        } catch (Exception e) {
+            CarpetGUI.LOGGER.error("[FakePlayers] Returning cursor stack failed", e);
+            // Last resort: still try to drop it rather than lose it.
+            try {
+                if (!held.isEmpty()) {
+                    requester.drop(held, false);
+                }
+            } catch (Exception ignored) {
+                // Nothing further can be done without risking a crash loop.
+            }
+        }
+    }
+
+    /**
+     * Run one Carpet /player action for an online bot, as the server.
+     * Syntax (fabric-carpet): attack/use accept once|continuous|interval,
+     * sneak/unsneak are states, jump/drop/swapHands fire once, stop
+     * cancels every action. There is no per-action stop in Carpet, so
+     * toggling continuous attack/use off issues the same action as
+     * "once", which replaces the continuous action in the action pack
+     * (one final swing/use, then it stops).
+     */
+    public String botCommand(String name, int code) {
+        if (!isValidName(name)) {
+            return "gui.bots.notice.invalid_name";
+        }
+        ServerPlayer bot = findOnlineBot(name);
+        if (bot == null) {
+            return "gui.bots.notice.not_online";
+        }
+        BotActionState state = actionStates.computeIfAbsent(name, k -> new BotActionState());
+        String suffix;
+        switch (code) {
+            case CMD_ATTACK_ONCE -> suffix = "attack once";
+            case CMD_ATTACK_CONTINUOUS -> {
+                suffix = "attack continuous";
+                state.attackContinuous = true;
+            }
+            case CMD_ATTACK_STOP -> {
+                suffix = "attack once";
+                state.attackContinuous = false;
+            }
+            case CMD_USE_ONCE -> suffix = "use once";
+            case CMD_USE_CONTINUOUS -> {
+                suffix = "use continuous";
+                state.useContinuous = true;
+            }
+            case CMD_USE_STOP -> {
+                suffix = "use once";
+                state.useContinuous = false;
+            }
+            case CMD_SNEAK -> {
+                suffix = "sneak";
+                state.sneaking = true;
+            }
+            case CMD_UNSNEAK -> {
+                suffix = "unsneak";
+                state.sneaking = false;
+            }
+            case CMD_JUMP -> suffix = "jump";
+            case CMD_DROP -> suffix = "drop";
+            case CMD_SWAP_HANDS -> suffix = "swapHands";
+            case CMD_STOP_ALL -> {
+                suffix = "stop";
+                state.attackContinuous = false;
+                state.useContinuous = false;
+                state.sneaking = false;
+            }
+            default -> {
+                return "gui.bots.notice.unknown_action";
+            }
+        }
+        execute("player " + name + " " + suffix);
+        if (code == CMD_STOP_ALL) {
+            // stop cancels actions/movement; make sure sneak is cleared too.
+            execute("player " + name + " unsneak");
+        }
+        return "";
     }
 
     private void afterTransfer(ServerPlayer requester, ServerPlayer bot) {

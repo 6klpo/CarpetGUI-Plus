@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 public class Prefab {
    private final String name;
@@ -16,6 +17,10 @@ public class Prefab {
    private final List<RuleLayer> layers;
    private final List<RuleLayer> futureLayers;
    private int layerCounter;
+   // Transient, set by PrefabManager: append-only history encoded as
+   // synthetic layers for the sync payload (see RuleHistoryEntry). Never
+   // persisted as layers and never part of the committed state.
+   private transient Supplier<List<RuleLayer>> historySupplier;
 
    public Prefab(String name, Map<String, RuleValueSnapshot> baseline) {
       this.name = name;
@@ -64,8 +69,38 @@ public class Prefab {
       return this.layers.isEmpty();
    }
 
-   public List<RuleLayer> getLayers() {
+   void setHistorySupplier(Supplier<List<RuleLayer>> supplier) {
+      this.historySupplier = supplier;
+   }
+
+   /**
+    * Real committed layers only. Internal state logic (resolved state,
+    * discard, commands) must use this, never {@link #getLayers()}.
+    */
+   public List<RuleLayer> getRealLayers() {
       return Collections.unmodifiableList(this.layers);
+   }
+
+   /**
+    * Layers for display/sync: real committed layers followed by the
+    * append-only history as synthetic layers (negative ids, see
+    * {@link RuleHistoryEntry#SYNC_PREFIX}). The sync handler outside this
+    * package sends exactly this list, which is how history reaches the
+    * record page without a payload change. Consumers that need committed
+    * state must use {@link #getRealLayers()} instead.
+    */
+   public List<RuleLayer> getLayers() {
+      if (this.historySupplier == null) {
+         return Collections.unmodifiableList(this.layers);
+      }
+      List<RuleLayer> history = this.historySupplier.get();
+      if (history == null || history.isEmpty()) {
+         return Collections.unmodifiableList(this.layers);
+      }
+      List<RuleLayer> merged = new ArrayList(this.layers.size() + history.size());
+      merged.addAll(this.layers);
+      merged.addAll(history);
+      return Collections.unmodifiableList(merged);
    }
 
    public Map<String, RuleValueSnapshot> getBaseline() {

@@ -92,8 +92,11 @@ public class CarpetGUIConfigManager {
          // (.seeded-keys): a built-in entry the user deliberately deleted from
          // zh_cn.json must not be re-added on every launch, while genuinely new
          // seed keys from an update still merge in. Deleting zh_cn.json entirely
-         // resets it from the seed. User-edited and machine-translated entries
-         // are never touched.
+         // resets it from the seed. The marker also records the value last
+         // offered for each key ("key<TAB>value"), so a corrected built-in
+         // translation in an update replaces the old built-in copy — but only
+         // while the entry still holds that exact offered value. Anything the
+         // user edited (or machine translation wrote) is never touched.
          Path seededMarker = translationsDir.resolve(".seeded-keys");
          synchronized (FILE_LOCK) {
          try (java.io.InputStream seedStream = CarpetGUIConfigManager.class
@@ -103,10 +106,20 @@ public class CarpetGUIConfigManager {
                com.google.gson.JsonObject seed = CarpetGUI.GSON.fromJson(seedJson, com.google.gson.JsonObject.class);
                if (seed != null) {
                   boolean targetExisted = Files.exists(seedTarget);
-                  java.util.Set<String> alreadySeeded = new java.util.HashSet<>();
+                  // key -> value last offered (null for legacy key-only lines,
+                  // where the offered value is unknown and must not be guessed).
+                  java.util.Map<String, String> alreadySeeded = new java.util.HashMap<>();
                   if (targetExisted && Files.exists(seededMarker)) {
-                     alreadySeeded.addAll(Files.readAllLines(seededMarker,
-                             java.nio.charset.StandardCharsets.UTF_8));
+                     for (String line : Files.readAllLines(seededMarker,
+                             java.nio.charset.StandardCharsets.UTF_8)) {
+                        int tab = line.indexOf('\t');
+                        if (tab >= 0) {
+                           alreadySeeded.put(line.substring(0, tab),
+                                   unescapeSeedValue(line.substring(tab + 1)));
+                        } else if (!line.isBlank()) {
+                           alreadySeeded.put(line, null);
+                        }
+                     }
                   }
                   com.google.gson.JsonObject target = new com.google.gson.JsonObject();
                   if (targetExisted) {
@@ -126,9 +139,24 @@ public class CarpetGUIConfigManager {
                   }
                   int added = 0;
                   for (Map.Entry<String, com.google.gson.JsonElement> e : seed.entrySet()) {
-                     if (!target.has(e.getKey()) && !alreadySeeded.contains(e.getKey())) {
-                        target.add(e.getKey(), e.getValue());
-                        added++;
+                     if (!target.has(e.getKey())) {
+                        if (!alreadySeeded.containsKey(e.getKey())) {
+                           target.add(e.getKey(), e.getValue());
+                           added++;
+                        }
+                     } else {
+                        // Built-in entry corrected in an update: replace it only
+                        // if it still holds exactly the value we last offered.
+                        String offeredValue = alreadySeeded.get(e.getKey());
+                        com.google.gson.JsonElement current = target.get(e.getKey());
+                        if (offeredValue != null && e.getValue().isJsonPrimitive()
+                                && current.isJsonPrimitive()
+                                && current.getAsJsonPrimitive().isString()
+                                && offeredValue.equals(current.getAsString())
+                                && !offeredValue.equals(e.getValue().getAsString())) {
+                           target.add(e.getKey(), e.getValue());
+                           added++;
+                        }
                      }
                   }
                   if (added > 0 || !targetExisted) {
@@ -149,11 +177,21 @@ public class CarpetGUIConfigManager {
                         CarpetGUI.LOGGER.info("Merged {} built-in translation(s) into config seed", added);
                      }
                   }
-                  // Record every seed key offered so far (including ones the user
-                  // has since deleted) so deletions stick across launches.
-                  java.util.Set<String> offered = new java.util.TreeSet<>(alreadySeeded);
-                  offered.addAll(seed.keySet());
-                  Files.write(seededMarker, offered, java.nio.charset.StandardCharsets.UTF_8);
+                  // Record every seed key/value offered so far (including ones
+                  // the user has since deleted) so deletions stick across
+                  // launches and future corrections can be told apart from edits.
+                  java.util.Map<String, String> offered = new java.util.TreeMap<>(alreadySeeded);
+                  for (Map.Entry<String, com.google.gson.JsonElement> e : seed.entrySet()) {
+                     offered.put(e.getKey(), e.getValue().isJsonPrimitive()
+                             && e.getValue().getAsJsonPrimitive().isString()
+                             ? e.getValue().getAsString() : null);
+                  }
+                  java.util.List<String> markerLines = new java.util.ArrayList<>();
+                  for (Map.Entry<String, String> e : offered.entrySet()) {
+                     markerLines.add(e.getValue() == null ? e.getKey()
+                             : e.getKey() + "\t" + escapeSeedValue(e.getValue()));
+                  }
+                  Files.write(seededMarker, markerLines, java.nio.charset.StandardCharsets.UTF_8);
                }
             }
          }
@@ -188,6 +226,31 @@ public class CarpetGUIConfigManager {
          autoTranslate = readBoolean(props, "autoTranslate", true);
          ruleLanguage = normalizeRuleLanguage(props.getProperty("ruleLanguage"));
       }
+   }
+
+   /** Escapes a seed value for one ".seeded-keys" marker line. */
+   private static String escapeSeedValue(String value) {
+      return value.replace("\\", "\\\\").replace("\t", "\\t")
+              .replace("\n", "\\n").replace("\r", "\\r");
+   }
+
+   private static String unescapeSeedValue(String value) {
+      StringBuilder out = new StringBuilder(value.length());
+      for (int i = 0; i < value.length(); i++) {
+         char c = value.charAt(i);
+         if (c == '\\' && i + 1 < value.length()) {
+            char next = value.charAt(++i);
+            out.append(switch (next) {
+               case 't' -> '\t';
+               case 'n' -> '\n';
+               case 'r' -> '\r';
+               default -> next;
+            });
+         } else {
+            out.append(c);
+         }
+      }
+      return out.toString();
    }
 
    private static boolean readBoolean(Properties props, String key, boolean fallback) {
