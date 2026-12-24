@@ -30,7 +30,7 @@ public class DropdownComponent extends FlowLayout {
       this.entries = UIContainers.verticalFlow(horizontalSizing, Sizing.content());
       this.entries.padding(Insets.of(1));
       this.entries.allowOverflow(true);
-      this.entries.surface(Surface.flat(-956301312).and(Surface.blur(3.0F, 5.0F)).and(Surface.outline(UITheme.BORDER_ACCENT)));
+      this.entries.surface(UITheme.flyout());
       this.child(this.entries);
    }
 
@@ -129,7 +129,7 @@ public class DropdownComponent extends FlowLayout {
       public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
          if (this.carpetGUI$isInBoundingBox((double)mouseX, (double)mouseY)) {
             Insets margins = (Insets)this.margins.get();
-            graphics.fill(this.x - margins.left(), this.y - margins.top(), this.x + this.width + margins.right(), this.y + this.height + margins.bottom(), 1157627903);
+            graphics.fill(this.x - margins.left(), this.y - margins.top(), this.x + this.width + margins.right(), this.y + this.height + margins.bottom(), UITheme.BG_HOVER);
          }
 
          super.carpetGUI$draw(graphics, mouseX, mouseY, partialTicks, delta);

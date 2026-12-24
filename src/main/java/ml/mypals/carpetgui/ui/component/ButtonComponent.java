@@ -5,6 +5,7 @@ import ml.mypals.carpetgui.ui.UI;
 import ml.mypals.carpetgui.ui.core.CursorStyle;
 import ml.mypals.carpetgui.ui.core.OwoUIGraphics;
 import ml.mypals.carpetgui.ui.core.Sizing;
+import ml.mypals.carpetgui.ui.theme.UITheme;
 import ml.mypals.carpetgui.ui.util.NinePatchTexture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -61,7 +62,7 @@ public class ButtonComponent extends Button {
       NinePatchTexture.draw(texture, (OwoUIGraphics)graphics, this.getX(), this.getY(), this.width, this.height);
 
       Font textRenderer = Minecraft.getInstance().font;
-      int color = this.active ? -1 : -6250336;
+      int color = this.active ? UITheme.TEXT_PRIMARY : UITheme.TEXT_MUTED;
       if (this.textShadow) {
          //? if <26.1 {
          /*graphics.drawCenteredString(textRenderer, this.getMessage(), this.getX() + this.width / 2, this.getY() + (this.height - 8) / 2, color);

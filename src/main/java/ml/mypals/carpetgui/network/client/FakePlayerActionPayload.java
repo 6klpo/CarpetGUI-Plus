@@ -94,15 +94,15 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_TAKE_FROM_BOT = 3;
     public static final int ACTION_GIVE_TO_BOT = 4;
     public static final int ACTION_DELETE_RECORD = 5;
-    /** Shift-click / shift-sweep / take-all / give-all: whole stacks, encoded slots. */
+    // Shift-click / shift-sweep / take-all / give-all: whole stacks, encoded slots.
     public static final int ACTION_TRANSFER_BATCH = 6;
-    /** Vanilla-style click on one encoded slot (pick up / place / merge / swap). */
+    // Vanilla-style click on one encoded slot (pick up / place / merge / swap).
     public static final int ACTION_CLICK_SLOT = 7;
-    /** Release after dragging the cursor stack over encoded slots. */
+    // Release after dragging the cursor stack over encoded slots.
     public static final int ACTION_DRAG_DISTRIBUTE = 8;
-    /** Carpet /player action command; slot = sub-command code. */
+    // Carpet /player action command; slot = sub-command code.
     public static final int ACTION_BOT_COMMAND = 9;
-    /** Screen closed / switched away: give the cursor stack back. */
+    // Screen closed / switched away: give the cursor stack back.
     public static final int ACTION_RETURN_CURSOR = 10;
 
     public static final PacketType<FakePlayerActionPayload> ID = PacketType.create(
@@ -155,15 +155,15 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_TAKE_FROM_BOT = 3;
     public static final int ACTION_GIVE_TO_BOT = 4;
     public static final int ACTION_DELETE_RECORD = 5;
-    /** Shift-click / shift-sweep / take-all / give-all: whole stacks, encoded slots. */
+    // Shift-click / shift-sweep / take-all / give-all: whole stacks, encoded slots.
     public static final int ACTION_TRANSFER_BATCH = 6;
-    /** Vanilla-style click on one encoded slot (pick up / place / merge / swap). */
+    // Vanilla-style click on one encoded slot (pick up / place / merge / swap).
     public static final int ACTION_CLICK_SLOT = 7;
-    /** Release after dragging the cursor stack over encoded slots. */
+    // Release after dragging the cursor stack over encoded slots.
     public static final int ACTION_DRAG_DISTRIBUTE = 8;
-    /** Carpet /player action command; slot = sub-command code. */
+    // Carpet /player action command; slot = sub-command code.
     public static final int ACTION_BOT_COMMAND = 9;
-    /** Screen closed / switched away: give the cursor stack back. */
+    // Screen closed / switched away: give the cursor stack back.
     public static final int ACTION_RETURN_CURSOR = 10;
 
     public static final Identifier ID = PacketIDs.FAKE_PLAYER_ACTION_ID;

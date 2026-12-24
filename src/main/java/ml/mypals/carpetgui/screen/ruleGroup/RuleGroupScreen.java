@@ -34,10 +34,10 @@ import ml.mypals.carpetgui.ui.core.VerticalAlignment;
 import ml.mypals.carpetgui.ui.event.UIEvents.*;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.sounds.SoundEvents;
 import org.jetbrains.annotations.NotNull;
 
@@ -137,9 +137,9 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       this.rebuildRightPanel();
       if (mc.player != null && (imported > 0 || skipped > 0)) {
          //? if <26.1 {
-         /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.import_result", imported, skipped).withStyle(imported > 0 ? ChatFormatting.GREEN : ChatFormatting.GOLD), true);
+         /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.import_result", imported, skipped).withStyle(style -> style.withColor(TextColor.fromRgb((imported > 0 ? UITheme.SUCCESS : UITheme.WARN_AMBER) & 0xFFFFFF))), true);
          *///?} else {
-         mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.import_result", imported, skipped).withStyle(imported > 0 ? ChatFormatting.GREEN : ChatFormatting.GOLD));
+         mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.import_result", imported, skipped).withStyle(style -> style.withColor(TextColor.fromRgb((imported > 0 ? UITheme.SUCCESS : UITheme.WARN_AMBER) & 0xFFFFFF))));
          //?}
       }
    }
@@ -215,7 +215,7 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       if (this.currentGroup != null) {
          this.syncBoxesToCommands();
          if (!RuleGroupLoader.save(this.currentGroup)) {
-            this.showOverlayMessage(Component.translatable("gui.rulegroups.save_failed").withStyle(ChatFormatting.RED));
+            this.showOverlayMessage(Component.translatable("gui.rulegroups.save_failed").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))));
          }
       }
    }
@@ -237,7 +237,7 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       }
       Minecraft mc = Minecraft.getInstance();
       if (mc.player == null || mc.getConnection() == null) {
-         this.showOverlayMessage(Component.translatable("gui.tip.not_connected").withStyle(ChatFormatting.RED));
+         this.showOverlayMessage(Component.translatable("gui.tip.not_connected").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))));
          return;
       }
       this.syncBoxesToCommands();
@@ -269,7 +269,7 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
    private void doExecute(List<String> lines) {
       Minecraft mc = Minecraft.getInstance();
       if (mc.player == null || mc.getConnection() == null) {
-         this.showOverlayMessage(Component.translatable("gui.tip.not_connected").withStyle(ChatFormatting.RED));
+         this.showOverlayMessage(Component.translatable("gui.tip.not_connected").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))));
          return;
       }
       int sent = 0;
@@ -287,32 +287,32 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       }
       // Commands are fire-and-forget: there is no ack channel, so say "sent",
       // not "applied" — a server rejection shows up in chat.
-      this.showOverlayMessage(Component.translatable("gui.rulegroups.execute_sent", sent).withStyle(ChatFormatting.GREEN));
+      this.showOverlayMessage(Component.translatable("gui.rulegroups.execute_sent", sent).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))));
    }
 
    private void showCustomCommandConfirmation(List<String> customLines, Runnable onConfirm) {
       this.hideConfirmation();
       FlowLayout dialog = UIContainers.verticalFlow(Sizing.fixed(280), Sizing.content());
-      dialog.surface(Surface.VANILLA_TRANSLUCENT.and(Surface.outline(2010107855)))
+      dialog.surface(UITheme.dialog())
             .alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
       dialog.padding(Insets.of(6));
       dialog.gap(4);
-      dialog.child(UIComponents.label(Component.translatable("gui.rulegroups.confirm_custom.title")).color(Color.ofArgb(0xFFFFC24B)).shadow(true));
-      dialog.child(UIComponents.label(Component.translatable("gui.rulegroups.confirm_custom.body", customLines.size())).color(Color.WHITE));
+      dialog.child(UIComponents.label(Component.translatable("gui.rulegroups.confirm_custom.title")).color(Color.ofArgb(UITheme.WARN_AMBER)).shadow(true));
+      dialog.child(UIComponents.label(Component.translatable("gui.rulegroups.confirm_custom.body", customLines.size())).color(Color.ofArgb(UITheme.TEXT_PRIMARY)));
       int shown = 0;
       for (String line : customLines) {
          if (++shown > 8) {
-            dialog.child(UIComponents.label(Component.literal("… +" + (customLines.size() - 8))).color(Color.ofArgb(0xFFAAAAAA)));
+            dialog.child(UIComponents.label(Component.literal("… +" + (customLines.size() - 8))).color(Color.ofArgb(UITheme.TEXT_SECONDARY)));
             break;
          }
          String display = line.length() > 64 ? line.substring(0, 64) + "…" : line;
-         dialog.child(UIComponents.label(Component.literal(display)).color(Color.ofArgb(0xFFFF8888)));
+         dialog.child(UIComponents.label(Component.literal(display)).color(Color.ofArgb(UITheme.DANGER)));
       }
       FlowLayout buttons = UIContainers.horizontalFlow(Sizing.fill(90), Sizing.fixed(26));
       buttons.gap(8).horizontalAlignment(HorizontalAlignment.CENTER);
       ButtonComponent cancel = UIComponents.button(Component.translatable("gui.rulegroups.cancel"), (b) -> this.hideConfirmation());
       cancel.sizing(Sizing.fill(45), Sizing.fixed(22));
-      ButtonComponent confirm = UIComponents.button(Component.translatable("gui.rulegroups.confirm_custom.execute"), (b) -> {
+      ButtonComponent confirm = UIComponents.button(Component.translatable("gui.rulegroups.confirm_custom.execute").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), (b) -> {
          this.hideConfirmation();
          onConfirm.run();
       });
@@ -343,12 +343,12 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
    private FlowLayout buildGroupEntry(RuleGroup group) {
       FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(20));
       boolean selected = this.currentGroup != null && this.currentGroup.name().equals(group.name());
-      row.surface(Surface.flat(selected ? 1342572038 : 537265670));
+      row.surface(selected ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : UITheme.row());
       row.verticalAlignment(VerticalAlignment.CENTER);
       row.horizontalAlignment(HorizontalAlignment.CENTER);
       row.carpetGUI$cursorStyle(CursorStyle.HAND);
       String displayName = ScreenUtils.truncateWithEllipsis(group.name(), Minecraft.getInstance().font, 150);
-      UIComponent nameLabel = UIComponents.label(Component.literal(displayName)).color(Color.WHITE).carpetGUI$horizontalSizing(Sizing.fill(80));
+      UIComponent nameLabel = UIComponents.label(Component.literal(displayName)).color(Color.ofArgb(UITheme.TEXT_PRIMARY)).carpetGUI$horizontalSizing(Sizing.fill(80));
       nameLabel.tooltip(Component.literal(group.name()));
       row.child(nameLabel);
       row.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
@@ -403,7 +403,7 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       String text = cmd.value() != null ? cmd.value() : "";
       TextBoxComponent box;
       if (cmd.prefix() != null) {
-         row.child(UIComponents.label(Component.literal(cmd.prefix()).withStyle(ChatFormatting.BLUE)).carpetGUI$horizontalSizing(Sizing.fill(12)));
+         row.child(UIComponents.label(Component.literal(cmd.prefix()).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)))).carpetGUI$horizontalSizing(Sizing.fill(12)));
          String translatedName = cmd.ruleName();
          RuleData ruleData = findRuleData(cmd);
          if (ruleData != null && ruleData.localName != null && !ruleData.localName.isEmpty()) {
@@ -411,7 +411,7 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
          }
 
          String displayName = ScreenUtils.truncateWithEllipsis(translatedName, Minecraft.getInstance().font, 150);
-         UIComponent nameLabel = UIComponents.label(Component.literal(displayName)).color(cmd.locked() || cmd.removeDefault() ? Color.ofArgb(-10496) : Color.WHITE).carpetGUI$horizontalSizing(Sizing.fill(50));
+         UIComponent nameLabel = UIComponents.label(Component.literal(displayName)).color(cmd.locked() || cmd.removeDefault() ? Color.ofArgb(UITheme.MODIFIED_GOLD) : Color.ofArgb(UITheme.TEXT_PRIMARY)).carpetGUI$horizontalSizing(Sizing.fill(50));
          String defaultHint = cmd.removeDefault() ? Component.translatable("gui.tip.remove_default").getString()
                : cmd.locked() ? Component.translatable("gui.tip.default").getString() : "";
          nameLabel.tooltip(Component.literal(defaultHint + translatedName));

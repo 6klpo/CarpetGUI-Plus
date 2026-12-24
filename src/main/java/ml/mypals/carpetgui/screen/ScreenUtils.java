@@ -94,13 +94,13 @@ public class ScreenUtils {
    public static Map.Entry<FlowLayout, FlowLayout> makeMasterContainer(int w, int h, FlowLayout root) {
       FlowLayout outline = UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(100));
       applyMenuSize(outline);
-      outline.surface(UITheme.panel());
+      outline.surface(UITheme.window());
       FlowLayout content = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(93));
       outline.padding(Insets.none());
       root.padding(Insets.none());
       root.horizontalAlignment(HorizontalAlignment.CENTER);
       root.verticalAlignment(VerticalAlignment.CENTER);
-      root.surface(Surface.blur(4.0F, 4.0F));
+      root.surface(UITheme.screenVeil());
       outline.child(content);
       return Map.entry(outline, content);
    }
@@ -126,8 +126,8 @@ public class ScreenUtils {
 
    public static DialogResult createSaveGroupDialog(Consumer<String> saveAction, Consumer<String> cancelAction) {
       FlowLayout saveDialog = UIContainers.verticalFlow(Sizing.fixed(200), Sizing.content());
-      saveDialog.surface(Surface.VANILLA_TRANSLUCENT.and(Surface.outline(2010107855))).alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
-      saveDialog.child(UIComponents.label(Component.translatable("gui.rulegroups.save_group")).color(Color.WHITE).shadow(true));
+      saveDialog.surface(UITheme.dialog()).alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+      saveDialog.child(UIComponents.label(Component.translatable("gui.rulegroups.save_group")).color(Color.ofArgb(UITheme.TEXT_PRIMARY)).shadow(true));
       TextBoxComponent nameBox = UIComponents.textBox(Sizing.fill(70));
       nameBox.setMaxLength(64);
       nameBox.text("modified_" + System.currentTimeMillis());
@@ -206,7 +206,7 @@ public class ScreenUtils {
       b.horizontalAlignment(HorizontalAlignment.CENTER);
       b.carpetGUI$cursorStyle(CursorStyle.HAND);
       b.padding(Insets.of(0, 0, 2, 2));
-      b.child(UIComponents.label(label).color(Color.WHITE));
+      b.child(UIComponents.label(label).color(Color.ofArgb(UITheme.TEXT_PRIMARY)));
       b.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> b.surface(UITheme.rowHover()));
       b.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> b.surface(UITheme.rowHover()));
       b.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {

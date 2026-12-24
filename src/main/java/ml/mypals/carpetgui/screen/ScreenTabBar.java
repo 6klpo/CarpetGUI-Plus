@@ -39,12 +39,12 @@ public class ScreenTabBar {
       for(Tab tab : ScreenTabBar.Tab.values()) {
          boolean isActive = tab == activeTab;
          LabelComponent label = UIComponents.label(Component.translatable(tab.key));
-         label.color(Color.ofArgb(isActive ? -1 : 1722460842));
+         label.color(isActive ? Color.ofArgb(UITheme.TEXT_PRIMARY) : Color.ofArgb(UITheme.TEXT_SECONDARY));
          FlowLayout btn = UIContainers.horizontalFlow(Sizing.content(), Sizing.fill(100));
          btn.verticalAlignment(VerticalAlignment.CENTER);
          btn.padding(Insets.horizontal(8));
          btn.carpetGUI$cursorStyle(CursorStyle.HAND);
-         btn.surface(Surface.flat(isActive ? 1724895183 : 0));
+         btn.surface(isActive ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : Surface.BLANK);
          btn.child(label);
          if (!isActive) {
             btn.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, b) -> {

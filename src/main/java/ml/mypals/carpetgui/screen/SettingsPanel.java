@@ -22,6 +22,7 @@ import ml.mypals.carpetgui.ui.core.VerticalAlignment;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
 
 public class SettingsPanel {
    private static OverlayContainer<FlowLayout> current;
@@ -68,10 +69,10 @@ public class SettingsPanel {
       int valueWidth = font.width(percent(CarpetGUIConfigManager.MAX_UI_SCALE));
       int innerWidth = labelWidth + SLIDER_WIDTH + valueWidth + COLUMN_GAP * 2;
       FlowLayout panel = UIContainers.verticalFlow(Sizing.content(), Sizing.content());
-      panel.surface(Surface.VANILLA_TRANSLUCENT.and(Surface.outline(2010107855))).alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+      panel.surface(UITheme.dialog()).alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
       panel.padding(Insets.of(6));
       panel.gap(4);
-      panel.child(UIComponents.label(Component.translatable("gui.settings.title")).color(Color.WHITE).shadow(true));
+      panel.child(UIComponents.label(Component.translatable("gui.settings.title")).color(Color.ofArgb(UITheme.TEXT_PRIMARY)).shadow(true));
       Runnable onChanged = () -> {
          ScreenUtils.applyMenuSize(outline);
          onLayoutChanged.run();
@@ -99,7 +100,7 @@ public class SettingsPanel {
       FlowLayout buttons = UIContainers.horizontalFlow(Sizing.fixed(innerWidth), Sizing.fixed(16));
       buttons.gap(COLUMN_GAP).horizontalAlignment(HorizontalAlignment.CENTER);
       buttons.carpetGUI$margins(Insets.top(4));
-      buttons.child(ScreenUtils.btn(Component.translatable("gui.settings.reset"), Sizing.fixed(buttonWidth), Sizing.fill(100), () -> {
+      buttons.child(ScreenUtils.btn(Component.translatable("gui.settings.reset").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), Sizing.fixed(buttonWidth), Sizing.fill(100), () -> {
          CarpetGUIConfigManager.resetUiConfig();
          syncs.forEach(Runnable::run);
          onChanged.run();
@@ -118,10 +119,10 @@ public class SettingsPanel {
       row.gap(COLUMN_GAP);
       FlowLayout labelBox = UIContainers.horizontalFlow(Sizing.fixed(labelWidth), Sizing.fill(100));
       labelBox.verticalAlignment(VerticalAlignment.CENTER);
-      labelBox.child(UIComponents.label(Component.translatable(key)).color(Color.WHITE));
+      labelBox.child(UIComponents.label(Component.translatable(key)).color(Color.ofArgb(UITheme.TEXT_PRIMARY)));
       row.child(labelBox);
       LabelComponent valueLabel = UIComponents.label(percent(getter.getAsInt()));
-      valueLabel.color(Color.WHITE);
+      valueLabel.color(Color.ofArgb(UITheme.ACCENT));
       SliderComponent slider = UIComponents.slider(Sizing.fixed(SLIDER_WIDTH), min, max, getter.getAsInt());
       slider.onChanged((value) -> {
          if (applyOnRelease) {

@@ -55,10 +55,10 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import com.mojang.blaze3d.platform.InputConstants;
 //?}
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import org.jetbrains.annotations.NotNull;
@@ -179,18 +179,18 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.rebuildSearchHistory();
       this.rulesListLayout = UIContainers.verticalFlow(Sizing.fill(99), Sizing.content());
       this.rulesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(82), this.rulesListLayout);
-      this.rulesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.WHITE));
+      this.rulesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
       this.rulesListLayout.cullOutside(this.rulesScroll);
       leftPanel.child(this.rulesScroll);
       // Panel width follows its content (longest category name) instead of a fixed percent.
       this.rightPanel = UIContainers.verticalFlow(Sizing.content(8), Sizing.fill(100));
       rightPanel.padding(Insets.of(5));
       this.currentCategoryLabel = UIComponents.label(Component.literal(""));
-      this.currentCategoryLabel.color(Color.WHITE);
+      this.currentCategoryLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       this.currentCategoryLabel.carpetGUI$margins(Insets.of(2, 6, 4, 0));
       rightPanel.child(this.currentCategoryLabel);
       this.translationHintLabel = UIComponents.label(Component.literal(""));
-      this.translationHintLabel.color(Color.ofArgb(0xFFE0A24B));
+      this.translationHintLabel.color(Color.ofArgb(UITheme.WARN_AMBER));
       this.translationHintLabel.carpetGUI$margins(Insets.of(0, 6, 2, 0));
       rightPanel.child(this.translationHintLabel);
       this.categoriesListLayout = UIContainers.verticalFlow(Sizing.fill(98), Sizing.content());
@@ -205,7 +205,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       tabStrip.child(this.tabManagers);
       rightPanel.child(tabStrip);
       this.categoriesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(100), this.categoriesListLayout);
-      this.categoriesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.WHITE));
+      this.categoriesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
       this.categoriesScroll.surface(UITheme.inset());
       this.categoriesScroll.scrollbarThiccness(10);
       rightPanel.child(this.categoriesScroll);
@@ -276,9 +276,9 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
          Minecraft mc = Minecraft.getInstance();
          if (mc.player != null) {
             //? if <26.1 {
-            /*mc.player.displayClientMessage(Component.translatable("gui.export.none").withStyle(ChatFormatting.GOLD), true);
+            /*mc.player.displayClientMessage(Component.translatable("gui.export.none").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))), true);
             *///?} else {
-            mc.player.sendOverlayMessage(Component.translatable("gui.export.none").withStyle(ChatFormatting.GOLD));
+            mc.player.sendOverlayMessage(Component.translatable("gui.export.none").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))));
             //?}
          }
          return;
@@ -289,8 +289,8 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       Minecraft mc = Minecraft.getInstance();
       if (mc.player != null) {
          Component msg = ok
-                 ? Component.translatable("gui.export.done", group.name()).withStyle(ChatFormatting.GREEN)
-                 : Component.translatable("gui.export.failed").withStyle(ChatFormatting.RED);
+                 ? Component.translatable("gui.export.done", group.name()).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF)))
+                 : Component.translatable("gui.export.failed").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF)));
          //? if <26.1 {
          /*mc.player.displayClientMessage(msg, true);
          *///?} else {
@@ -324,9 +324,9 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
          if (path == null) {
             if (mc.player != null) {
                //? if <26.1 {
-               /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.invalid_name").withStyle(ChatFormatting.RED), true);
+               /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.invalid_name").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), true);
                *///?} else {
-               mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.invalid_name").withStyle(ChatFormatting.RED));
+               mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.invalid_name").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))));
                //?}
             }
             return;
@@ -337,9 +337,9 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
             Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.RESPAWN_ANCHOR_CHARGE, 5.0F));
          } else if (mc.player != null) {
             //? if <26.1 {
-            /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.save_failed").withStyle(ChatFormatting.RED), true);
+            /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.save_failed").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), true);
             *///?} else {
-            mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.save_failed").withStyle(ChatFormatting.RED));
+            mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.save_failed").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))));
             //?}
          }
 
@@ -395,13 +395,13 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       }
       this.searchHistoryRow.clearChildren();
       LabelComponent title = UIComponents.label(Component.translatable("gui.search.history"));
-      title.color(Color.ofArgb(0xFFAAAAAA));
+      title.color(Color.ofArgb(UITheme.TEXT_SECONDARY));
       title.carpetGUI$margins(Insets.of(0, 0, 0, 4));
       this.searchHistoryRow.child(title);
       List<String> history = CarpetGUIConfigManager.readSearchHistory();
       if (history.isEmpty()) {
          LabelComponent empty = UIComponents.label(Component.translatable("gui.search.history.empty"));
-         empty.color(Color.ofArgb(0xFF777777));
+         empty.color(Color.ofArgb(UITheme.TEXT_MUTED));
          this.searchHistoryRow.child(empty);
          return;
       }
@@ -418,7 +418,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       clear.verticalAlignment(VerticalAlignment.CENTER);
       clear.carpetGUI$cursorStyle(CursorStyle.HAND);
       LabelComponent clearLabel = UIComponents.label(Component.translatable("gui.search.history.clear"));
-      clearLabel.color(Color.ofArgb(0xFFE0A24B));
+      clearLabel.color(Color.ofArgb(UITheme.DANGER));
       clear.child(clearLabel);
       clear.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
          CarpetGUIConfigManager.clearSearchHistory();
@@ -438,10 +438,10 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       chip.carpetGUI$margins(Insets.of(0, 0, 0, 4));
       chip.verticalAlignment(VerticalAlignment.CENTER);
       chip.carpetGUI$cursorStyle(CursorStyle.HAND);
-      chip.surface(Surface.flat(537265670));
+      chip.surface(UITheme.row().and(Surface.outline(UITheme.BORDER_SUBTLE)));
       String display = term.length() > 14 ? term.substring(0, 14) + "…" : term;
       LabelComponent label = UIComponents.label(Component.literal(display));
-      label.color(Color.WHITE);
+      label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       chip.child(label);
       chip.carpetGUI$tooltip(Component.literal(term));
       chip.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
@@ -639,10 +639,10 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       int shown = 0;
       for (String entry : missing) {
          if (++shown > 40) {
-            tip.append(Component.literal("… +" + (missing.size() - 40)).withStyle(ChatFormatting.GRAY));
+            tip.append(Component.literal("… +" + (missing.size() - 40)).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
             break;
          }
-         tip.append(Component.literal(entry + "\n").withStyle(ChatFormatting.GRAY));
+         tip.append(Component.literal(entry + "\n").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
       }
       this.translationHintLabel.tooltip(tip);
    }
@@ -650,7 +650,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    private void updateCategoryHighlights() {
       this.categoryRows.forEach((name, row) -> {
          boolean selected = Objects.equals(name, RulesEditScreen.DefaultCategory.ALL.getName()) ? activeFilters.isEmpty() : activeFilters.contains(name);
-         row.surface(Surface.flat(selected ? 1342572038 : 537265670));
+         row.surface(selected ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : UITheme.row());
          this.categoryMarks.get(name).text(Component.literal(selected ? "✔" : ""));
       });
    }
@@ -723,7 +723,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       if (tab == null) {
          return;
       }
-      tab.surface(Surface.flat(active ? 1342572038 : 537265670));
+      tab.surface(active ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : UITheme.row());
    }
 
    private void switchCategoryTab(int index) {
@@ -741,7 +741,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       tab.verticalAlignment(VerticalAlignment.CENTER);
       tab.carpetGUI$cursorStyle(CursorStyle.HAND);
       LabelComponent label = UIComponents.label(Component.translatable(labelKey));
-      label.color(Color.WHITE);
+      label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       tab.child(label);
       tab.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
          this.switchCategoryTab(index);
@@ -783,10 +783,10 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       row.verticalAlignment(VerticalAlignment.CENTER);
       row.carpetGUI$cursorStyle(CursorStyle.HAND);
       LabelComponent label = UIComponents.label(Component.literal(displayName));
-      label.color(Color.WHITE);
+      label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       row.child(label);
       LabelComponent mark = UIComponents.label(Component.literal(""));
-      mark.color(Color.WHITE);
+      mark.color(Color.ofArgb(UITheme.ACCENT));
       mark.carpetGUI$positioning(Positioning.relative(100, 50));
       row.child(mark);
       row.carpetGUI$tooltip(Component.literal(filterKey.substring(CATEGORY_FILTER_PREFIX.length())));
@@ -807,10 +807,10 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       row.verticalAlignment(VerticalAlignment.CENTER);
       row.carpetGUI$cursorStyle(CursorStyle.HAND);
       LabelComponent label = UIComponents.label(RulesEditScreen.DefaultCategory.getDisplayName(name));
-      label.color(Color.WHITE);
+      label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       row.child(label);
       LabelComponent mark = UIComponents.label(Component.literal(""));
-      mark.color(Color.WHITE);
+      mark.color(Color.ofArgb(UITheme.ACCENT));
       mark.carpetGUI$positioning(Positioning.relative(100, 50));
       row.child(mark);
       row.carpetGUI$tooltip(Component.translatable("gui.category.multiselect_hint"));

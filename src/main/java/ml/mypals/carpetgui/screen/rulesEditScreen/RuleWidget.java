@@ -27,13 +27,13 @@ import ml.mypals.carpetgui.ui.core.Sizing;
 import ml.mypals.carpetgui.ui.core.Surface;
 import ml.mypals.carpetgui.ui.core.VerticalAlignment;
 import ml.mypals.carpetgui.ui.event.UIEvents.*;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.sounds.SoundEvents;
 
 public class RuleWidget {
@@ -86,7 +86,7 @@ public class RuleWidget {
    public FlowLayout getRow() {
       if (this.row == null) {
          this.row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(25));
-         this.row.surface(UITheme.panel().and(Surface.outline(301989887)));
+         this.row.surface(UITheme.panel());
          this.row.padding(Insets.of(2, 2, 5, 5));
          this.row.verticalAlignment(VerticalAlignment.CENTER);
          this.buildContent();
@@ -104,7 +104,7 @@ public class RuleWidget {
       this.query = newQuery;
       if (this.row != null) {
          this.nameLabel.text(ScreenUtils.highlight(this.ruleData.localName + " : ", newQuery));
-         this.catsLabel.text(ScreenUtils.highlight(this.catsText, newQuery).copy().withStyle(ChatFormatting.BLUE));
+         this.catsLabel.text(ScreenUtils.highlight(this.catsText, newQuery).copy().withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
          this.nameLabel.tooltip(ScreenUtils.buildTooltip(this.ruleData, newQuery));
       }
    }
@@ -126,13 +126,13 @@ public class RuleWidget {
       boolean modified = !Objects.equals(this.ruleData.value, this.ruleData.defaultValue);
       String modifiedMark = modified ? " ✱" : "";
       MutableComponent nameText = ScreenUtils.highlight(this.ruleData.localName + " : ", this.query).copy();
-      nameText.append(Component.literal(modifiedMark).withStyle(ChatFormatting.GOLD));
+      nameText.append(Component.literal(modifiedMark).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.MODIFIED_GOLD & 0xFFFFFF))));
       this.nameLabel = UIComponents.label(nameText);
-      this.nameLabel.color(modified ? Color.ofArgb(0xFFFFC24B) : Color.WHITE);
+      this.nameLabel.color(modified ? Color.ofArgb(UITheme.MODIFIED_GOLD) : Color.ofArgb(UITheme.TEXT_PRIMARY));
       this.nameLabel.tooltip(ScreenUtils.buildTooltip(this.ruleData, this.query));
       leftCol.child(this.nameLabel);
-      this.catsLabel = UIComponents.label(ScreenUtils.highlight(this.catsText, this.query).copy().withStyle(ChatFormatting.BLUE));
-      this.catsLabel.color(Color.ofArgb(-5592406));
+      this.catsLabel = UIComponents.label(ScreenUtils.highlight(this.catsText, this.query).copy().withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
+      this.catsLabel.color(Color.ofArgb(UITheme.TEXT_SECONDARY));
       leftCol.child(this.catsLabel);
       row.child(leftCol);
       FlowLayout rightCol = UIContainers.horizontalFlow(Sizing.fill(50), Sizing.fill(100));
@@ -311,10 +311,10 @@ public class RuleWidget {
       // Opaque inset background + hairline border so the control reads as a widget
       // (the translucent row surface was invisible against the dark panel).
       valueButton.surface(Surface.flat(UITheme.BG_INSET).and(Surface.outline(UITheme.BORDER_ACCENT)));
-      valueButton.child(UIComponents.label(Component.literal(this.ruleData.value)).color(Color.WHITE));
+      valueButton.child(UIComponents.label(Component.literal(this.ruleData.value)).color(Color.ofArgb(UITheme.TEXT_PRIMARY)));
       valueButton.child(UIComponents.label(Component.literal("▾")).color(Color.ofArgb(UITheme.ACCENT)));
-      valueButton.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> valueButton.surface(UITheme.rowHover()));
-      valueButton.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> valueButton.surface(UITheme.row()));
+      valueButton.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> valueButton.surface(Surface.flat(UITheme.BG_HOVER).and(Surface.outline(UITheme.BORDER_ACCENT))));
+      valueButton.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> valueButton.surface(Surface.flat(UITheme.BG_INSET).and(Surface.outline(UITheme.BORDER_ACCENT))));
       valueButton.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
          Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
          FlowLayout root = this.screen.rootComponent();
@@ -339,7 +339,7 @@ public class RuleWidget {
                // T16-b: modal scrim under the list — clicking anywhere outside the
                // list lands on the pad and closes the dropdown. Immune to coordinate drift.
                FlowLayout scrim = UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(100));
-               scrim.surface(Surface.flat(0));
+               scrim.surface(Surface.BLANK);
                scrim.carpetGUI$positioning(Positioning.absolute(0, 0));
                scrim.carpetGUI$mouseDown().subscribe((MouseDown)(ev2, btn2) -> {
                   closeActiveDropdown();
@@ -453,9 +453,9 @@ public class RuleWidget {
          var player = Minecraft.getInstance().player;
          if (player != null) {
             //? if <26.1 {
-            /*player.displayClientMessage(Component.translatable("gui.tip.command_sent", cmd).withStyle(ChatFormatting.GREEN), true);
+            /*player.displayClientMessage(Component.translatable("gui.tip.command_sent", cmd).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))), true);
             *///?} else {
-            player.sendOverlayMessage(Component.translatable("gui.tip.command_sent", cmd).withStyle(ChatFormatting.GREEN));
+            player.sendOverlayMessage(Component.translatable("gui.tip.command_sent", cmd).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))));
             //?}
          }
          return true;
@@ -464,9 +464,9 @@ public class RuleWidget {
          var player = Minecraft.getInstance().player;
          if (player != null) {
             //? if <26.1 {
-            /*player.displayClientMessage(Component.translatable("gui.tip.queued_group").withStyle(ChatFormatting.GOLD), true);
+            /*player.displayClientMessage(Component.translatable("gui.tip.queued_group").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.MODIFIED_GOLD & 0xFFFFFF))), true);
             *///?} else {
-            player.sendOverlayMessage(Component.translatable("gui.tip.queued_group").withStyle(ChatFormatting.GOLD));
+            player.sendOverlayMessage(Component.translatable("gui.tip.queued_group").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.MODIFIED_GOLD & 0xFFFFFF))));
             //?}
          }
          return true;
@@ -475,9 +475,9 @@ public class RuleWidget {
          var player = Minecraft.getInstance().player;
          if (player != null) {
             //? if <26.1 {
-            /*player.displayClientMessage(Component.translatable("gui.tip.not_connected").withStyle(ChatFormatting.RED), true);
+            /*player.displayClientMessage(Component.translatable("gui.tip.not_connected").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), true);
             *///?} else {
-            player.sendOverlayMessage(Component.translatable("gui.tip.not_connected").withStyle(ChatFormatting.RED));
+            player.sendOverlayMessage(Component.translatable("gui.tip.not_connected").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))));
             //?}
          }
          return false;

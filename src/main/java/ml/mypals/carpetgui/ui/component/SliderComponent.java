@@ -5,6 +5,7 @@ import ml.mypals.carpetgui.ui.base.BaseUIComponent;
 import ml.mypals.carpetgui.ui.core.CursorStyle;
 import ml.mypals.carpetgui.ui.core.OwoUIGraphics;
 import ml.mypals.carpetgui.ui.core.Sizing;
+import ml.mypals.carpetgui.ui.theme.UITheme;
 //? if >=1.21.9 {
 import net.minecraft.client.input.MouseButtonEvent;
 //?} else {
@@ -57,9 +58,9 @@ public class SliderComponent extends BaseUIComponent {
    public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
       int centerY = this.y + this.height / 2;
       int handleX = this.x + this.handleOffset();
-      graphics.fill(this.x, centerY - 1, this.x + this.width, centerY + 1, 1442840575);
-      graphics.fill(this.x, centerY - 1, handleX, centerY + 1, -5592406);
-      int handleColor = this.hovered || this.dragging ? -1 : -3355444;
+      graphics.fill(this.x, centerY - 1, this.x + this.width, centerY + 1, UITheme.BORDER_SUBTLE);
+      graphics.fill(this.x, centerY - 1, handleX, centerY + 1, UITheme.ACCENT);
+      int handleColor = this.hovered || this.dragging ? UITheme.ACCENT : UITheme.TEXT_PRIMARY;
       graphics.fill(handleX, this.y, handleX + HANDLE_WIDTH, this.y + this.height, handleColor);
    }
 

@@ -94,8 +94,29 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
       }
    }
 
+   // Acrylic backdrop: ask vanilla to blur the world behind the screen
+   // (strength follows the player's menuBackgroundBlurriness option; 0 =
+   // no blur, the translucent acrylic tint still keeps text readable).
+   // Menu blur exists since 1.20.5; its signature changed in 1.21.6.
+   // Only the blur is requested — not vanilla's dark menu gradient — so
+   // the frosted-glass tint comes from our own surfaces. Older versions
+   // keep the empty background (translucent tint over the sharp world).
+   //? if >=1.21.6 {
    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float a) {
+      if (this.minecraft != null && this.minecraft.level != null) {
+         this.renderBlurredBackground(graphics);
+      }
    }
+   //?} elif >=1.20.5 {
+   /^public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float a) {
+      if (this.minecraft != null && this.minecraft.level != null) {
+         this.renderBlurredBackground(a);
+      }
+   }
+   ^///?} else {
+   /^public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float a) {
+   }
+   ^///?}
 
    //? if <1.20 {
    /^public void render(com.mojang.blaze3d.vertex.PoseStack poseStack, int mouseX, int mouseY, float a) {
@@ -133,6 +154,10 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
 
    //? if >=26.4 {
    /*public void extractBackground(GuiGraphicsExtractor graphics) {
+      // Acrylic backdrop blur only (see the <26.1 branch); no menu gradient.
+      if (this.minecraft != null && this.minecraft.level != null) {
+         this.extractBlurredBackground(graphics);
+      }
    }
 
    public void extractRenderState(GuiGraphicsExtractor graphics) {
@@ -144,6 +169,12 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
    }
    *///?} else {
    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+      // Acrylic backdrop blur only (see the <26.1 branch); no menu gradient.
+      // Vanilla allows one blur per frame; this background stratum is the
+      // single place that requests it.
+      if (this.minecraft != null && this.minecraft.level != null) {
+         this.extractBlurredBackground(graphics);
+      }
    }
 
    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {

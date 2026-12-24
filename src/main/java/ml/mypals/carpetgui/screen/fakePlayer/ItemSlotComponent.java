@@ -77,9 +77,9 @@ public class ItemSlotComponent extends BaseUIComponent {
     @Override
     public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
         graphics.fill(this.x, this.y, this.x + this.width, this.y + this.height,
-                this.dragHighlight ? UITheme.BORDER_ACCENT : UITheme.BG_INSET);
+                this.dragHighlight ? UITheme.BG_SELECTED : UITheme.BG_INSET);
         graphics.drawRectOutline(this.x, this.y, this.width, this.height,
-                this.hovered || this.dragHighlight ? UITheme.BORDER_ACCENT : UITheme.BORDER_SUBTLE);
+                this.hovered || this.dragHighlight ? UITheme.ACCENT : UITheme.BORDER_SUBTLE);
         if (!this.stack.isEmpty()) {
             //? if <26.1 {
             /*graphics.renderItem(this.stack, this.x + 1, this.y + 1);

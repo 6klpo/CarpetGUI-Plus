@@ -40,6 +40,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.sounds.SoundEvents;
 import org.jetbrains.annotations.NotNull;
 
@@ -133,7 +134,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       this.changesLayout = UIContainers.verticalFlow(Sizing.fill(99), Sizing.content());
       ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(100), this.changesLayout);
       scroll.surface(Surface.flat(UITheme.BG_INSET));
-      scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.WHITE));
+      scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
       scroll.padding(Insets.of(2, 2, 2, 2));
       panel.child(scroll);
       return panel;
@@ -146,8 +147,8 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       FlowLayout prefabSection = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
       prefabSection.carpetGUI$margins(Insets.bottom(5));
       panel.child(prefabSection);
-      this.prefabNameLabel = UIComponents.label(Component.translatable("gui.rulestack.prefab", new Object[]{"…"}).withStyle(ChatFormatting.YELLOW));
-      this.prefabNameLabel.color(Color.WHITE);
+      this.prefabNameLabel = UIComponents.label(Component.translatable("gui.rulestack.prefab", new Object[]{"…"}).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))));
+      this.prefabNameLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       this.prefabNameLabel.carpetGUI$margins(Insets.bottom(3));
       prefabSection.child(this.prefabNameLabel);
       FlowLayout prefabBtns = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(5));
@@ -162,7 +163,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       prefabSection.child(this.prefabDynamic);
       this.timelineLayout = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
       ScrollContainer<FlowLayout> timelineScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(60), this.timelineLayout);
-      timelineScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.WHITE));
+      timelineScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
       panel.child(timelineScroll);
       String hint = Component.translatable("gui.rulestack.message_hint").getString();
       this.pushMessageBox = UIComponents.textBox(Sizing.fill(100));
@@ -216,7 +217,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       });
       popBtn.tooltip(Component.translatable("gui.rulestack.btn.pop.tip"));
       this.bottomButtonLayout.child(popBtn);
-      this.bottomButtonLayout.child(ScreenUtils.btn(Component.translatable("gui.rulestack.btn.discard"), Sizing.fill(20), Sizing.fill(100), () -> this.sendCmd("rulestack discard")));
+      this.bottomButtonLayout.child(ScreenUtils.btn(Component.translatable("gui.rulestack.btn.discard").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), Sizing.fill(20), Sizing.fill(100), () -> this.sendCmd("rulestack discard")));
       this.bottomButtonLayout.child(ScreenUtils.btn(Component.translatable("gui.rulestack.btn.export_history"), Sizing.fill(22), Sizing.fill(100), this::exportLayerHistory));
    }
 
@@ -247,19 +248,19 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
             FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
             row.padding(Insets.of(2, 2, 0, 0));
             row.verticalAlignment(VerticalAlignment.CENTER);
-            row.surface(Surface.flat(active ? 1084948394 : 285212671));
+            row.surface(active ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : UITheme.row());
             LabelComponent lbl = UIComponents.label(Component.literal((active ? "> " : "  ") + name));
-            lbl.color(Color.WHITE);
+            lbl.color(active ? Color.ofArgb(UITheme.ACCENT) : Color.ofArgb(UITheme.TEXT_PRIMARY));
             if (!data.pendingChanges().isEmpty()) {
                row.tooltip(Component.translatable("gui.rulestack.switch_warning"));
             }
             row.child(lbl);
             row.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> {
                if (data.pendingChanges().isEmpty() || ScreenUtils.isKeyDown(340)) {
-                  row.surface(row.surface().and(Surface.outline(Color.WHITE.argb())));
+                  row.surface(row.surface().and(Surface.outline(UITheme.BORDER_ACCENT)));
                }
             });
-            row.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> row.surface(Surface.flat(active ? 1084948394 : 285212671)));
+            row.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> row.surface(active ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : UITheme.row()));
             if (!active) {
                row.carpetGUI$cursorStyle(CursorStyle.HAND);
                row.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
@@ -291,9 +292,9 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       if (data == null || realLayers.isEmpty()) {
          if (mc.player != null) {
             //? if <26.1 {
-            /*mc.player.displayClientMessage(Component.translatable("gui.export.none").withStyle(ChatFormatting.GOLD), true);
+            /*mc.player.displayClientMessage(Component.translatable("gui.export.none").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))), true);
             *///?} else {
-            mc.player.sendOverlayMessage(Component.translatable("gui.export.none").withStyle(ChatFormatting.GOLD));
+            mc.player.sendOverlayMessage(Component.translatable("gui.export.none").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))));
             //?}
          }
          return;
@@ -321,18 +322,18 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          java.nio.file.Files.write(out, lines, java.nio.charset.StandardCharsets.UTF_8);
          if (mc.player != null) {
             //? if <26.1 {
-            /*mc.player.displayClientMessage(Component.translatable("gui.export.done", out.getFileName().toString()).withStyle(ChatFormatting.GREEN), true);
+            /*mc.player.displayClientMessage(Component.translatable("gui.export.done", out.getFileName().toString()).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))), true);
             *///?} else {
-            mc.player.sendOverlayMessage(Component.translatable("gui.export.done", out.getFileName().toString()).withStyle(ChatFormatting.GREEN));
+            mc.player.sendOverlayMessage(Component.translatable("gui.export.done", out.getFileName().toString()).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))));
             //?}
          }
       } catch (Exception e) {
          ml.mypals.carpetgui.screen.ruleGroup.RuleGroupLoader.LOGGER.error("Failed to export layer history", e);
          if (mc.player != null) {
             //? if <26.1 {
-            /*mc.player.displayClientMessage(Component.translatable("gui.export.failed").withStyle(ChatFormatting.RED), true);
+            /*mc.player.displayClientMessage(Component.translatable("gui.export.failed").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), true);
             *///?} else {
-            mc.player.sendOverlayMessage(Component.translatable("gui.export.failed").withStyle(ChatFormatting.RED));
+            mc.player.sendOverlayMessage(Component.translatable("gui.export.failed").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))));
             //?}
          }
       }
@@ -364,7 +365,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          this.timelineLayout.clearChildren();
          RuleStackData data = CarpetGUIClient.cachedRuleStackData;
          if (data == null) {
-            this.timelineLayout.child(UIComponents.label(Component.translatable("gui.rulestack.loading").withStyle(ChatFormatting.GRAY)));
+            this.timelineLayout.child(UIComponents.label(Component.translatable("gui.rulestack.loading").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
          } else {
             // data.layers() = real committed layers + append-only history
             // as synthetic layers; separate them before rendering.
@@ -378,11 +379,11 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
             int pos = 0;
             // Full history is the default view: every recorded change,
             // newest first, including ones already undone/discarded.
-            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.history.all", new Object[]{String.valueOf(historyTotal)}).withStyle(ChatFormatting.GREEN), (Long)null, 0, this.historyView, false, pos < total - 1, RuleStackScreen.NodeStyle.HISTORY, this::selectHistory));
+            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.history.all", new Object[]{String.valueOf(historyTotal)}).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))), (Long)null, 0, this.historyView, false, pos < total - 1, RuleStackScreen.NodeStyle.HISTORY, this::selectHistory));
             ++pos;
             if (hasPending) {
                boolean sel = !this.historyView && Integer.valueOf(-1).equals(this.selectedLayerId);
-               this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.pending_changes", new Object[]{String.valueOf(data.pendingChanges().size())}).withStyle(ChatFormatting.YELLOW), (Long)null, data.pendingChanges().size(), sel, pos > 0, pos < total - 1, RuleStackScreen.NodeStyle.PENDING, this::selectPending));
+               this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.pending_changes", new Object[]{String.valueOf(data.pendingChanges().size())}).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.MODIFIED_GOLD & 0xFFFFFF))), (Long)null, data.pendingChanges().size(), sel, pos > 0, pos < total - 1, RuleStackScreen.NodeStyle.PENDING, this::selectPending));
                ++pos;
             }
 
@@ -390,7 +391,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
                RuleStackSyncPayload.LayerInfo layer = (RuleStackSyncPayload.LayerInfo)futureLayers.get(i);
                boolean isNextRedo = i == futureLayers.size() - 1;
                int var10000 = layer.id();
-               MutableComponent label = Component.literal("↩ #" + var10000 + " ").withStyle(isNextRedo ? ChatFormatting.AQUA : ChatFormatting.DARK_AQUA);
+               MutableComponent label = Component.literal("↩ #" + var10000 + " ").withStyle(style -> style.withColor(TextColor.fromRgb((isNextRedo ? UITheme.ACCENT : UITheme.ACCENT_DIM) & 0xFFFFFF)));
                if (!layer.message().isEmpty()) {
                   label.append(Component.literal("\"" + layer.message() + "\"").withStyle(ChatFormatting.UNDERLINE));
                }
@@ -403,16 +404,16 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
             for(int i = layers.size() - 1; i >= 0; --i) {
                RuleStackSyncPayload.LayerInfo layer = (RuleStackSyncPayload.LayerInfo)layers.get(i);
                boolean sel = !this.historyView && Integer.valueOf(layer.id()).equals(this.selectedLayerId);
-               MutableComponent label = Component.literal("#" + layer.id() + " ").withStyle(ChatFormatting.YELLOW);
+               MutableComponent label = Component.literal("#" + layer.id() + " ").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)));
                if (!layer.message().isEmpty()) {
-                  label.append(Component.literal("\"" + layer.message() + "\"").withStyle(ChatFormatting.UNDERLINE).withStyle(ChatFormatting.WHITE));
+                  label.append(Component.literal("\"" + layer.message() + "\"").withStyle(ChatFormatting.UNDERLINE).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_PRIMARY & 0xFFFFFF))));
                }
 
                this.timelineLayout.child(this.timelineNode(label, layer.timestamp(), layer.changes().size(), sel, pos > 0, pos < total - 1, i == layers.size() - 1 ? RuleStackScreen.NodeStyle.HEAD : RuleStackScreen.NodeStyle.NORMAL, () -> this.selectLayer(layer, false)));
                ++pos;
             }
 
-            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.base").withStyle(ChatFormatting.GRAY), (Long)null, 0, false, pos > 0, false, RuleStackScreen.NodeStyle.BASE, (Runnable)null));
+            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.base").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))), (Long)null, 0, false, pos > 0, false, RuleStackScreen.NodeStyle.BASE, (Runnable)null));
             this.buildBottomButtons();
          }
       }
@@ -429,9 +430,9 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
             RuleStackSyncPayload.LayerInfo next = (RuleStackSyncPayload.LayerInfo)data.futureLayers().get(data.futureLayers().size() - 1);
             int var10000 = next.id();
             String redoLabel = "#" + var10000 + (next.message().isEmpty() ? "" : " \"" + next.message() + "\"");
-            return Component.translatable("gui.rulestack.push_hint.redo", new Object[]{redoLabel}).withStyle(ChatFormatting.AQUA);
+            return Component.translatable("gui.rulestack.push_hint.redo", new Object[]{redoLabel}).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)));
          } else {
-            return hasFuture ? Component.translatable("gui.rulestack.push_hint.discard_future", new Object[]{String.valueOf(data.futureLayers().size())}).withStyle(ChatFormatting.GOLD) : null;
+            return hasFuture ? Component.translatable("gui.rulestack.push_hint.discard_future", new Object[]{String.valueOf(data.futureLayers().size())}).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))) : null;
          }
       }
    }
@@ -442,9 +443,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       entry.padding(Insets.right(4));
       boolean isFuture = style == RuleStackScreen.NodeStyle.FUTURE || style == RuleStackScreen.NodeStyle.FUTURE_NEXT;
       if (selected) {
-         int selColor = isFuture ? 631963647 : 631963562;
-         int outColor = isFuture ? 1616248831 : 1621819306;
-         entry.surface(Surface.flat(selColor).and(Surface.outline(outColor)));
+         entry.surface(UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)));
       } else if (isFuture) {
          entry.surface(UITheme.panel());
       }
@@ -457,7 +456,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       gutter.horizontalAlignment(HorizontalAlignment.CENTER);
       FlowLayout topConnector = UIContainers.horizontalFlow(Sizing.fixed(2), Sizing.fixed(13));
       if (topLine) {
-         int lineColor = isFuture ? 1722469580 : -1716868438;
+         int lineColor = isFuture ? UITheme.ACCENT_DIM : UITheme.TEXT_MUTED;
          topConnector.surface(Surface.flat(lineColor));
       }
 
@@ -465,28 +464,28 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       FlowLayout dot = UIContainers.horizontalFlow(Sizing.fixed(8), Sizing.fixed(8));
       int dotColor;
       if (selected) {
-         dotColor = isFuture ? -11141121 : -10027162;
+         dotColor = UITheme.ACCENT;
       } else if (style == RuleStackScreen.NodeStyle.FUTURE_NEXT) {
-         dotColor = -11154211;
+         dotColor = UITheme.ACCENT;
       } else if (style == RuleStackScreen.NodeStyle.FUTURE) {
-         dotColor = -13408649;
+         dotColor = UITheme.ACCENT_DIM;
       } else if (style == RuleStackScreen.NodeStyle.BASE) {
-         dotColor = -1;
+         dotColor = UITheme.TEXT_MUTED;
       } else if (style == RuleStackScreen.NodeStyle.HEAD) {
-         dotColor = -15597807;
+         dotColor = UITheme.SUCCESS;
       } else if (style == RuleStackScreen.NodeStyle.PENDING) {
-         dotColor = -338365;
+         dotColor = UITheme.MODIFIED_GOLD;
       } else if (style == RuleStackScreen.NodeStyle.HISTORY) {
-         dotColor = -16711936;
+         dotColor = UITheme.SUCCESS;
       } else {
-         dotColor = -1431655766;
+         dotColor = UITheme.TEXT_SECONDARY;
       }
 
       dot.surface(Surface.flat(dotColor));
       gutter.child(dot);
       FlowLayout bottomConnector = UIContainers.horizontalFlow(Sizing.fixed(2), Sizing.fill(100));
       if (bottomLine) {
-         int lineColor = isFuture ? 1722469580 : -1716868438;
+         int lineColor = isFuture ? UITheme.ACCENT_DIM : UITheme.TEXT_MUTED;
          bottomConnector.surface(Surface.flat(lineColor));
       }
 
@@ -497,16 +496,16 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       content.padding(Insets.left(3));
       LabelComponent lbl = UIComponents.label(label);
       if (style == RuleStackScreen.NodeStyle.FUTURE && !selected) {
-         lbl.color(Color.ofArgb(-1433883990));
+         lbl.color(Color.ofArgb(UITheme.TEXT_MUTED));
       } else {
-         lbl.color(selected ? Color.ofArgb(-1) : Color.WHITE);
+         lbl.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       }
 
       content.child(lbl);
       if (changeCount > 0 || timestamp != null) {
          String var10000 = changeCount > 0 ? changeCount + " ch" : "";
          String meta = var10000 + (timestamp != null ? (changeCount > 0 ? "  " : "") + ts(timestamp) : "");
-         content.child(UIComponents.label(Component.literal(meta).withStyle(ChatFormatting.DARK_GREEN)));
+         content.child(UIComponents.label(Component.literal(meta).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF)))));
       }
 
       entry.child(content);
@@ -612,21 +611,20 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       int total = this.currentHistory.isEmpty() ? 0 : this.currentHistory.get(0).total();
       LabelComponent header = UIComponents.label(
             Component.translatable("gui.rulestack.history.all", String.valueOf(total))
-                  .withStyle(ChatFormatting.GREEN));
+                  .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))));
       header.carpetGUI$margins(Insets.bottom(3));
       this.changesLayout.child(header);
       if (total > this.currentHistory.size()) {
          // Server caps the synced tail; persisted history is complete.
          LabelComponent note = UIComponents.label(
                Component.translatable("gui.rulestack.history.truncated",
-                     String.valueOf(this.currentHistory.size()), String.valueOf(total))
-                     .withStyle(ChatFormatting.GOLD));
+                     String.valueOf(this.currentHistory.size()), String.valueOf(total)).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))));
          note.carpetGUI$margins(Insets.bottom(3));
          this.changesLayout.child(note);
       }
       if (this.currentHistory.isEmpty()) {
          this.changesLayout.child(UIComponents.label(
-               Component.translatable("gui.rulestack.history.empty").withStyle(ChatFormatting.WHITE)));
+               Component.translatable("gui.rulestack.history.empty").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
          return;
       }
       this.appendHistoryPage();
@@ -656,7 +654,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
 
    private FlowLayout historyCard(HistoryView entry) {
       FlowLayout card = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-      card.surface(UITheme.panel().and(Surface.outline(301989887)));
+      card.surface(UITheme.panel());
       card.padding(Insets.of(4, 4, 7, 7));
       card.carpetGUI$margins(Insets.bottom(1));
       if (entry.layer().changes().isEmpty()) {
@@ -676,13 +674,13 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          translatedName = ruleData.localName;
          nameLabel.tooltip(ScreenUtils.buildTooltip(ruleData, ""));
       }
-      nameLabel.child(UIComponents.label(Component.literal(
-            (entry.undone() ? "§7" : "") + translatedName)));
-      nameLabel.child(UIComponents.label(Component.literal("[" + managerId + "]").withStyle(ChatFormatting.BLUE)));
+      nameLabel.child(UIComponents.label(Component.literal(translatedName)
+            .withStyle(style -> style.withColor(TextColor.fromRgb((entry.undone() ? UITheme.TEXT_MUTED : UITheme.TEXT_PRIMARY) & 0xFFFFFF)))));
+      nameLabel.child(UIComponents.label(Component.literal("[" + managerId + "]").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)))));
       nameLabel.child(UIComponents.label(sourceLabel(entry.source())));
       if (entry.undone()) {
          nameLabel.child(UIComponents.label(
-               Component.translatable("gui.rulestack.history.undone").withStyle(ChatFormatting.RED)));
+               Component.translatable("gui.rulestack.history.undone").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF)))));
       }
       card.child(nameLabel);
       StringBuilder meta = new StringBuilder(
@@ -696,25 +694,25 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       }
       FlowLayout metaRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
       metaRow.padding(Insets.top(2));
-      metaRow.child(UIComponents.label(Component.literal(meta.toString()).withStyle(ChatFormatting.DARK_GRAY)));
+      metaRow.child(UIComponents.label(Component.literal(meta.toString()).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF)))));
       card.child(metaRow);
       FlowLayout valRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
       valRow.gap(5);
       valRow.verticalAlignment(VerticalAlignment.CENTER);
       valRow.padding(Insets.top(3));
-      valRow.child(this.valueLabel(c.prevValue(), c.prevIsDefault(), entry.undone() ? "§7" : "§c"));
+      valRow.child(this.valueLabel(c.prevValue(), c.prevIsDefault(), entry.undone() ? UITheme.TEXT_MUTED : UITheme.DANGER));
       valRow.child(UIComponents.label(Component.literal("->")));
-      valRow.child(this.valueLabel(c.newValue(), c.newIsDefault(), entry.undone() ? "§7" : "§a"));
+      valRow.child(this.valueLabel(c.newValue(), c.newIsDefault(), entry.undone() ? UITheme.TEXT_MUTED : UITheme.SUCCESS));
       card.child(valRow);
       return card;
    }
 
    private static Component sourceLabel(String source) {
       return switch (source == null ? "" : source) {
-         case "PREFAB" -> Component.translatable("gui.rulestack.history.source.prefab").withStyle(ChatFormatting.GOLD);
-         case "ROLLBACK" -> Component.translatable("gui.rulestack.history.source.rollback").withStyle(ChatFormatting.LIGHT_PURPLE);
-         case "REDO" -> Component.translatable("gui.rulestack.history.source.redo").withStyle(ChatFormatting.AQUA);
-         default -> Component.translatable("gui.rulestack.history.source.manual").withStyle(ChatFormatting.GRAY);
+         case "PREFAB" -> Component.translatable("gui.rulestack.history.source.prefab").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.MODIFIED_GOLD & 0xFFFFFF)));
+         case "ROLLBACK" -> Component.translatable("gui.rulestack.history.source.rollback").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF)));
+         case "REDO" -> Component.translatable("gui.rulestack.history.source.redo").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)));
+         default -> Component.translatable("gui.rulestack.history.source.manual").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)));
       };
    }
 
@@ -722,14 +720,14 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       this.historyView = false;
       this.selectedLayerId = layer.id();
       this.rebuildTimeline();
-      MutableComponent header = Component.literal("#" + layer.id() + " ").withStyle(ChatFormatting.YELLOW);
+      MutableComponent header = Component.literal("#" + layer.id() + " ").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)));
       if (!layer.message().isEmpty()) {
-         header.append(Component.literal("\"" + layer.message() + "\"").withStyle(ChatFormatting.UNDERLINE).withStyle(ChatFormatting.WHITE));
+         header.append(Component.literal("\"" + layer.message() + "\"").withStyle(ChatFormatting.UNDERLINE).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_PRIMARY & 0xFFFFFF))));
       }
 
       header.append(Component.literal(" (" + layer.changes().size() + " ch)"));
       if (isFuture) {
-         header.append(Component.literal(" ").append(Component.translatable("gui.rulestack.future_marker").withStyle(ChatFormatting.AQUA)));
+         header.append(Component.literal(" ").append(Component.translatable("gui.rulestack.future_marker").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)))));
       }
 
       this.rebuildChanges(layer.changes(), header, false);
@@ -741,7 +739,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       this.rebuildTimeline();
       RuleStackData data = CarpetGUIClient.cachedRuleStackData;
       if (data != null) {
-         this.rebuildChanges(data.pendingChanges(), Component.translatable("gui.rulestack.pending_changes", new Object[]{String.valueOf(data.pendingChanges().size())}).withStyle(ChatFormatting.AQUA), true);
+         this.rebuildChanges(data.pendingChanges(), Component.translatable("gui.rulestack.pending_changes", new Object[]{String.valueOf(data.pendingChanges().size())}).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.MODIFIED_GOLD & 0xFFFFFF))), true);
       }
    }
 
@@ -774,7 +772,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       if (this.changesLayout != null) {
          this.changesLayout.clearChildren();
          if (changes.isEmpty()) {
-            this.changesLayout.child(UIComponents.label(Component.translatable("gui.rulestack.no_changes").withStyle(ChatFormatting.WHITE)));
+            this.changesLayout.child(UIComponents.label(Component.translatable("gui.rulestack.no_changes").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
          } else {
             for(RuleStackSyncPayload.ChangeInfo c : changes) {
                this.changesLayout.child(this.changeCard(c));
@@ -786,7 +784,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
 
    private FlowLayout changeCard(RuleStackSyncPayload.ChangeInfo c) {
       FlowLayout card = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-      card.surface(UITheme.panel().and(Surface.outline(301989887)));
+      card.surface(UITheme.panel());
       card.padding(Insets.of(4, 4, 7, 7));
       card.carpetGUI$margins(Insets.bottom(1));
       String managerId = c.managerId();
@@ -805,15 +803,15 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       }
 
       nameLabel.child(UIComponents.label(Component.literal(translatedName)));
-      nameLabel.child(UIComponents.label(Component.literal("[" + managerId + "]").withStyle(ChatFormatting.BLUE)));
+      nameLabel.child(UIComponents.label(Component.literal("[" + managerId + "]").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)))));
       card.child(nameLabel);
       FlowLayout valRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
       valRow.gap(5);
       valRow.verticalAlignment(VerticalAlignment.CENTER);
       valRow.padding(Insets.top(3));
-      valRow.child(this.valueLabel(c.prevValue(), c.prevIsDefault(), "§c"));
+      valRow.child(this.valueLabel(c.prevValue(), c.prevIsDefault(), UITheme.DANGER));
       valRow.child(UIComponents.label(Component.literal("->")));
-      valRow.child(this.valueLabel(c.newValue(), c.newIsDefault(), "§a"));
+      valRow.child(this.valueLabel(c.newValue(), c.newIsDefault(), UITheme.SUCCESS));
       // T18-v2: selective rollback — pending cards get a checkbox; the bottom-right
       // button undoes exactly the checked ones. Committed history stays read-only.
       boolean isPending = this.pendingView && this.pendingRuleKeys.contains(c.ruleKey() == null ? "" : c.ruleKey());
@@ -825,7 +823,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
                  .and(Surface.outline(checked ? UITheme.BORDER_ACCENT : UITheme.BORDER_SUBTLE)));
          check.verticalAlignment(VerticalAlignment.CENTER);
          check.horizontalAlignment(HorizontalAlignment.CENTER);
-         check.child(UIComponents.label(Component.literal(checked ? "✔" : "")).color(Color.WHITE));
+         check.child(UIComponents.label(Component.literal(checked ? "✔" : "")).color(Color.ofArgb(UITheme.ACCENT)));
          check.carpetGUI$cursorStyle(CursorStyle.HAND);
          check.carpetGUI$mouseDown().subscribe((MouseDown)(ev3, btn3) -> {
             if (this.selectedForUndo.contains(key)) {
@@ -849,13 +847,14 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       if (data != null && !data.pendingChanges().isEmpty()) {
          this.rebuildChanges(data.pendingChanges(),
                  Component.translatable("gui.rulestack.pending_changes",
-                         String.valueOf(data.pendingChanges().size())).withStyle(ChatFormatting.AQUA),
+                         String.valueOf(data.pendingChanges().size())).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.MODIFIED_GOLD & 0xFFFFFF))),
                  true, true);
       }
    }
 
-   private LabelComponent valueLabel(String val, boolean isDefault, String color) {
-      MutableComponent comp = Component.literal(color + val);
+   private LabelComponent valueLabel(String val, boolean isDefault, int color) {
+      MutableComponent comp = Component.literal(val)
+            .withStyle(style -> style.withColor(TextColor.fromRgb(color & 0xFFFFFF)));
       if (isDefault) {
          comp.append(Component.translatable("commands.rulestack.change.default_marker"));
       }
@@ -867,7 +866,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       RuleStackData data = CarpetGUIClient.cachedRuleStackData;
       if (this.prefabNameLabel != null) {
          String name = data != null ? data.activePrefabName() : "…";
-         this.prefabNameLabel.text(Component.translatable("gui.rulestack.prefab", new Object[]{name}).withStyle(ChatFormatting.YELLOW));
+         this.prefabNameLabel.text(Component.translatable("gui.rulestack.prefab", new Object[]{name}).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))));
       }
 
       if (this.prefabPanel == RuleStackScreen.PrefabPanel.LIST) {

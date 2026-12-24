@@ -9,7 +9,7 @@ import ml.mypals.carpetgui.ui.core.ParentUIComponent;
 import ml.mypals.carpetgui.ui.core.Positioning;
 import ml.mypals.carpetgui.ui.core.Size;
 import ml.mypals.carpetgui.ui.core.Sizing;
-import ml.mypals.carpetgui.ui.core.Surface;
+import ml.mypals.carpetgui.ui.theme.UITheme;
 import ml.mypals.carpetgui.ui.core.UIComponent;
 import ml.mypals.carpetgui.ui.event.UIEvents.KeyPress;
 import ml.mypals.carpetgui.ui.util.EventStream;
@@ -31,7 +31,7 @@ public class OverlayContainer<C extends UIComponent> extends BaseParentUICompone
       this.child = child;
       this.childView = Collections.singletonList(this.child);
       this.carpetGUI$positioning(Positioning.absolute(0, 0));
-      this.surface(Surface.VANILLA_TRANSLUCENT);
+      this.surface(UITheme.scrim());
    }
 
    public C child() {

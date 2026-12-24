@@ -38,7 +38,6 @@ import ml.mypals.carpetgui.ui.theme.UITheme;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 //? if <26.1 {
 /*import net.minecraft.client.gui.GuiGraphics;
@@ -49,6 +48,8 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 //?}
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.NotNull;
 
@@ -260,13 +261,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         onMouseReleased(event.button());
         return super.mouseReleased(event);
     }
-    //?} else {
+     *///?} else {
     /*@Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         onMouseReleased(button);
         return super.mouseReleased(mouseX, mouseY, button);
     }
-    *///?}
+   //?}
 
     // ------------------------------------------------------------------ left
 
@@ -299,7 +300,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(
                 Sizing.fill(100), Sizing.fill(88), this.listContent);
         scroll.surface(Surface.flat(UITheme.BG_INSET));
-        scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.WHITE));
+        scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
         panel.child(scroll);
         rebuildList();
         return panel;
@@ -319,7 +320,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         shown.addAll(this.bots);
         if (shown.isEmpty()) {
             this.listContent.child(UIComponents.label(
-                    Component.translatable("gui.bots.empty").withStyle(ChatFormatting.GRAY)));
+                    Component.translatable("gui.bots.empty").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
             return;
         }
         for (FakePlayersSyncPayload.BotInfo bot : shown) {
@@ -342,15 +343,21 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         String stateKey = spawning ? "gui.bots.pending_spawn"
                 : killing ? "gui.bots.pending_kill"
                 : bot.online() ? "gui.bots.online" : "gui.bots.offline";
-        String dot = spawning || killing ? "§e● " : bot.online() ? "§a● " : "§8● ";
-        LabelComponent name = UIComponents.label(Component.literal(
-                dot + bot.name() + " §7" + Component.translatable(stateKey).getString()));
-        name.color(Color.WHITE);
+        int dotColor = spawning || killing ? UITheme.WARN_AMBER
+                : bot.online() ? UITheme.SUCCESS : UITheme.TEXT_MUTED;
+        MutableComponent nameText = Component.literal("● ")
+                .withStyle(style -> style.withColor(TextColor.fromRgb(dotColor & 0xFFFFFF)));
+        nameText.append(Component.literal(bot.name())
+                .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_PRIMARY & 0xFFFFFF))));
+        nameText.append(Component.literal(" " + Component.translatable(stateKey).getString())
+                .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
+        LabelComponent name = UIComponents.label(nameText);
+        name.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
         name.carpetGUI$horizontalSizing(Sizing.fill(38));
         top.child(name);
         if (!spawning && !killing) {
             if (bot.online()) {
-                top.child(ScreenUtils.btn(Component.translatable("gui.bots.kill"),
+                top.child(ScreenUtils.btn(Component.translatable("gui.bots.kill").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))),
                         Sizing.content(), Sizing.fixed(13), () -> doKill(bot.name())));
             } else {
                 top.child(ScreenUtils.btn(Component.translatable("gui.bots.spawn"),
@@ -364,7 +371,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                     rebuildList();
                 }));
         if (!bot.online() && !spawning) {
-            top.child(ScreenUtils.btn(Component.translatable("gui.bots.delete"),
+            top.child(ScreenUtils.btn(Component.translatable("gui.bots.delete").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))),
                     Sizing.content(), Sizing.fixed(13), () -> {
                         this.optimisticBots.remove(bot.name());
                         sendAction(bot.name(), FakePlayerActionPayload.ACTION_DELETE_RECORD, 0, false);
@@ -376,19 +383,19 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         if (bot.dimension() == null || bot.dimension().isEmpty()) {
             // Optimistic row for a brand-new name: no position known yet.
             row.child(UIComponents.label(Component.translatable("gui.bots.pending_spawn")
-                    .withStyle(ChatFormatting.GRAY)));
+                    .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
             return row;
         }
         String dimension = bot.dimension().replace("minecraft:", "");
         String info = String.format("%s  %d, %d, %d  %s", dimension,
                 (int) Math.floor(bot.x()), (int) Math.floor(bot.y()), (int) Math.floor(bot.z()),
                 bot.gameMode());
-        LabelComponent infoLabel = UIComponents.label(Component.literal(info).withStyle(ChatFormatting.GRAY));
+        LabelComponent infoLabel = UIComponents.label(Component.literal(info).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
         row.child(infoLabel);
 
         String times = Component.translatable("gui.bots.last_join", formatTime(bot.lastJoin())).getString()
                 + "  " + Component.translatable("gui.bots.last_leave", formatTime(bot.lastLeave())).getString();
-        row.child(UIComponents.label(Component.literal(times).withStyle(ChatFormatting.DARK_GRAY)));
+        row.child(UIComponents.label(Component.literal(times).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF)))));
         return row;
     }
 
@@ -434,7 +441,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         this.inventoryContent.gap(2);
         ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(
                 Sizing.fill(100), Sizing.fill(100), this.inventoryContent);
-        scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.WHITE));
+        scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
         panel.child(scroll);
         rebuildInventory();
         return panel;
@@ -448,19 +455,19 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         this.inventoryContent.clearChildren();
         if (this.inventory == null) {
             this.inventoryContent.child(UIComponents.label(
-                    Component.translatable("gui.bots.inventory_hint").withStyle(ChatFormatting.GRAY)));
+                    Component.translatable("gui.bots.inventory_hint").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
             return;
         }
         String title = Component.translatable("gui.bots.inventory_title", this.inventory.name()).getString();
-        LabelComponent titleLabel = UIComponents.label(Component.literal(title).withStyle(ChatFormatting.YELLOW));
-        titleLabel.color(Color.WHITE);
+        LabelComponent titleLabel = UIComponents.label(Component.literal(title).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
+        titleLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
         this.inventoryContent.child(titleLabel);
         this.inventoryContent.child(UIComponents.label(
-                Component.translatable("gui.bots.transfer_hint").withStyle(ChatFormatting.GRAY)));
+                Component.translatable("gui.bots.transfer_hint").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
 
         if (!this.inventory.online()) {
             this.inventoryContent.child(UIComponents.label(
-                    Component.translatable("gui.bots.inventory_offline").withStyle(ChatFormatting.GOLD)));
+                    Component.translatable("gui.bots.inventory_offline").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF)))));
             return;
         }
 
@@ -550,7 +557,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         FlowLayout row3 = actionRow();
         row3.child(actionBtn("gui.bots.action.drop", () -> sendBotCommand(botName, CMD_DROP)));
         row3.child(actionBtn("gui.bots.action.swap_hands", () -> sendBotCommand(botName, CMD_SWAP_HANDS)));
-        row3.child(actionBtn("gui.bots.action.stop_all", () -> {
+        row3.child(ScreenUtils.btn(Component.translatable("gui.bots.action.stop_all").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), Sizing.content(), Sizing.fixed(13), () -> {
             this.attackContinuous = false;
             this.useContinuous = false;
             this.sneaking = false;
@@ -574,7 +581,8 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private FlowLayout toggleBtn(String key, boolean on, Runnable action) {
         String label = Component.translatable(key).getString() + " "
                 + Component.translatable(on ? "gui.bots.action.on" : "gui.bots.action.off").getString();
-        return ScreenUtils.btn(Component.literal((on ? "§a" : "§7") + label),
+        return ScreenUtils.btn(Component.literal(label)
+                .withStyle(style -> style.withColor(TextColor.fromRgb((on ? UITheme.ACCENT : UITheme.TEXT_MUTED) & 0xFFFFFF))),
                 Sizing.content(), Sizing.fixed(13), action);
     }
 
@@ -583,7 +591,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     private LabelComponent sectionLabel(String key) {
-        LabelComponent label = UIComponents.label(Component.translatable(key).withStyle(ChatFormatting.GRAY));
+        LabelComponent label = UIComponents.label(Component.translatable(key).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
         label.carpetGUI$margins(Insets.top(4));
         return label;
     }
