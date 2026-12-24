@@ -43,6 +43,17 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
       this(Component.empty());
    }
 
+   // Never pause the game for this panel: it is a live management UI
+   // (bot actions, rule edits) and singleplayer must keep ticking while
+   // it is open, otherwise every action only takes effect after closing.
+   // Screen.isPauseScreen() keeps this name/signature on every supported
+   // version (1.16.5 through 26.4; only Overlay's was renamed in 26.2),
+   // so no Stonecutter branch is needed here.
+   @Override
+   public boolean isPauseScreen() {
+      return false;
+   }
+
    protected abstract @NotNull OwoUIAdapter<R> createAdapter();
 
    protected abstract void build(R var1);

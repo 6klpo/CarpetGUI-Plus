@@ -15,6 +15,7 @@ import ml.mypals.carpetgui.screen.ScreenTabBar;
 import ml.mypals.carpetgui.screen.ScreenUtils;
 import ml.mypals.carpetgui.ui.base.BaseOwoScreen;
 import ml.mypals.carpetgui.ui.component.ButtonComponent;
+import ml.mypals.carpetgui.ui.component.LabelComponent;
 import ml.mypals.carpetgui.ui.component.TextBoxComponent;
 import ml.mypals.carpetgui.ui.component.UIComponents;
 import ml.mypals.carpetgui.ui.container.FlowLayout;
@@ -77,7 +78,8 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       int windowW = Math.max(240, ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width)));
       this.narrowMode = ScreenUtils.isNarrow(ScreenUtils.virtualWidth(this.width)) || ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)) <= 0;
       this.sidePanelWidth = this.narrowMode ? 0 : Math.max(120, ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)));
-      this.editorWidth = this.narrowMode ? windowW : Math.max(220, windowW - this.sidePanelWidth);
+      // Reserve body gap(6) + padding(4) so editor + group cards fit.
+      this.editorWidth = this.narrowMode ? windowW - 4 : Math.max(220, windowW - this.sidePanelWidth - 10);
       if (!this.narrowMode && this.editorWidth + this.sidePanelWidth > windowW) {
          this.sidePanelWidth = Math.max(110, windowW - this.editorWidth);
       }
@@ -98,7 +100,7 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private int bottomBarHeight() {
-      return this.editorWidth < 420 ? 36 : 18;
+      return this.editorWidth < 420 ? 52 : 26;
    }
 
    private int editorScrollHeight() {
@@ -145,11 +147,10 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       CarpetGUIClient.cachedManagers = RulesCacheManager.loadKnownManagers();
       List<RuleGroup> groups = RuleGroupLoader.loadAll();
       this.leftContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-      this.leftContent.gap(2);
-      this.leftContent.padding(Insets.of(2));
+      this.leftContent.gap(4);
+      this.leftContent.padding(Insets.of(6));
       if (!groups.isEmpty()) {
          this.currentGroup = mutableCopy((RuleGroup)groups.get(0));
-         this.rebuildLeftPanel();
       }
 
       this.computePanelWidths();
@@ -160,26 +161,30 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       this.editorPanel = UIContainers.verticalFlow(
             this.narrowMode ? Sizing.fill(100) : Sizing.fixed(this.editorWidth),
             this.narrowMode ? Sizing.fixed(Math.max(120, this.contentHeight() - 76)) : Sizing.fill(100));
-      this.editorPanel.padding(Insets.of(2));
+      this.editorPanel.padding(Insets.of(8));
+      this.editorPanel.gap(6);
+      this.editorPanel.surface(UITheme.panel());
       this.editorPanel.child(this.editorScroll);
       this.editorPanel.child(this.bottomBar);
       this.rightContent = UIContainers.verticalFlow(Sizing.fill(98), Sizing.content());
-      this.rightContent.gap(2);
-      this.rightContent.padding(Insets.of(2));
-
-      for(RuleGroup group : groups) {
-         this.rightContent.child(this.buildGroupEntry(group));
-      }
+      this.rightContent.gap(4);
+      this.rightContent.padding(Insets.of(6));
+      // Populates group entries or the empty-state card, and the editor
+      // rows or its empty-state hint — never a blank dark page.
+      this.rebuildRightPanel();
+      this.rebuildLeftPanel();
 
       this.groupScroll = UIContainers.<FlowLayout>verticalScroll(
             this.narrowMode ? Sizing.fill(100) : Sizing.fixed(this.sidePanelWidth),
             this.narrowMode ? Sizing.fixed(72) : Sizing.fill(100), this.rightContent);
-      this.groupScroll.surface(Surface.flat(UITheme.BG_INSET));
+      this.groupScroll.surface(UITheme.panel());
       // Narrow: single column, group list folded into a strip on top of the
       // command editor. Otherwise editor + group side panel.
       FlowLayout body = this.narrowMode
             ? UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(100))
             : UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(100));
+      body.gap(6);
+      body.padding(Insets.of(2));
       if (this.narrowMode) {
          body.child(this.groupScroll);
          body.child(this.editorPanel);
@@ -255,10 +260,28 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       bar.gap(2);
       int btnBudget = Math.max(40, (twoRows ? this.editorWidth / 2 : this.editorWidth / 4) - 16);
       java.util.function.BiFunction<String, Runnable, FlowLayout> makeBtn = (key, action) -> {
-         FlowLayout b = ScreenUtils.btn(Component.literal(this.truncated(
-               Component.translatable(key).getString(), btnBudget)),
-               Sizing.fill(twoRows ? 49 : 24), Sizing.fixed(16), action);
+         // Rounded pill button (neutral acrylic, blue hover lift).
+         FlowLayout b = UIContainers.horizontalFlow(Sizing.fill(twoRows ? 49 : 24), Sizing.fixed(22));
+         b.verticalAlignment(VerticalAlignment.CENTER);
+         b.horizontalAlignment(HorizontalAlignment.CENTER);
+         b.padding(Insets.horizontal(8));
+         b.carpetGUI$cursorStyle(CursorStyle.HAND);
+         b.surface(Surface.acrylic(UITheme.BG_HOVER, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 11, false));
+         LabelComponent label = UIComponents.label(Component.literal(this.truncated(
+               Component.translatable(key).getString(), btnBudget)));
+         label.maxWidth(btnBudget);
+         label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
+         b.child(label);
          b.carpetGUI$tooltip(Component.translatable(key));
+         b.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> b.surface(
+               Surface.acrylic(UITheme.BG_SELECTED, UITheme.BORDER_ACCENT, UITheme.BORDER_HIGHLIGHT, 11, true)));
+         b.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> b.surface(
+               Surface.acrylic(UITheme.BG_HOVER, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 11, false)));
+         b.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
+            Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+            action.run();
+            return true;
+         });
          return b;
       };
       FlowLayout exec = makeBtn.apply("gui.rulegroups.execute", this::executeCurrent);
@@ -268,13 +291,13 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
          this.requestingRulesForNewGroup = true;
          CarpetGUIClientPacketHandler.openRuleEditScreen(false);
       });
-      FlowLayout row1 = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+      FlowLayout row1 = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
       row1.gap(4).horizontalAlignment(HorizontalAlignment.CENTER);
       row1.child(exec);
       row1.child(addCmd);
       bar.child(row1);
       if (twoRows) {
-         FlowLayout row2 = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+         FlowLayout row2 = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
          row2.gap(4).horizontalAlignment(HorizontalAlignment.CENTER);
          row2.child(file);
          row2.child(newGroup);
@@ -290,6 +313,27 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       return group == null ? null : new RuleGroup(group.name(), group.filePath(), new ArrayList<>(group.commands()));
    }
 
+   /** Centered rounded empty-state card: title + hint lines. */
+   private FlowLayout emptyStateCard(int textBudget, String titleKey, String... hintLines) {
+      FlowLayout card = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+      card.surface(Surface.acrylic(UITheme.BG_ROW, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 8, true));
+      card.padding(Insets.of(14, 14, 12, 12));
+      card.gap(6);
+      card.horizontalAlignment(HorizontalAlignment.CENTER);
+      LabelComponent title = UIComponents.label(Component.translatable(titleKey));
+      title.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
+      title.shadow(true);
+      card.child(title);
+      for (String line : hintLines) {
+         LabelComponent hint = UIComponents.label(Component.literal(this.truncated(line, textBudget)));
+         hint.maxWidth(Math.max(40, textBudget));
+         hint.color(Color.ofArgb(UITheme.TEXT_SECONDARY));
+         hint.carpetGUI$tooltip(Component.literal(line));
+         card.child(hint);
+      }
+      return card;
+   }
+
    /** Rebuilds the left rows from scratch so every textbox is bound 1:1 to its command. */
    private void rebuildLeftPanel() {
       if (this.leftContent == null) {
@@ -297,7 +341,15 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       }
       this.leftContent.clearChildren();
       this.currentBoxes = new ArrayList<>();
-      if (this.currentGroup != null) {
+      if (this.currentGroup == null) {
+         this.leftContent.child(this.emptyStateCard(this.editorWidth - 70, "gui.rulegroups.empty",
+               Component.translatable("gui.rulegroups.empty.hint2").getString(),
+               Component.translatable("gui.rulegroups.empty.hint",
+                     RuleGroupLoader.GROUPS_DIR.toString()).getString()));
+      } else if (this.currentGroup.commands().isEmpty()) {
+         this.leftContent.child(this.emptyStateCard(this.editorWidth - 70, "gui.rulegroups.no_commands",
+               Component.translatable("gui.rulegroups.no_commands.hint").getString()));
+      } else {
          for (RuleCommand cmd : this.currentGroup.commands()) {
             this.leftContent.child(this.buildRow(cmd, this.currentBoxes));
          }
@@ -475,9 +527,12 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private FlowLayout buildGroupEntry(RuleGroup group) {
-      FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(20));
+      FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(26));
+      row.padding(Insets.horizontal(8));
       boolean selected = this.currentGroup != null && this.currentGroup.name().equals(group.name());
-      row.surface(selected ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : UITheme.row());
+      row.surface(selected
+            ? Surface.acrylic(UITheme.BG_SELECTED, UITheme.BORDER_ACCENT, UITheme.BORDER_HIGHLIGHT, 7, true)
+            : Surface.acrylic(UITheme.BG_ROW, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 7, false));
       row.verticalAlignment(VerticalAlignment.CENTER);
       row.horizontalAlignment(HorizontalAlignment.CENTER);
       row.carpetGUI$cursorStyle(CursorStyle.HAND);
@@ -523,18 +578,26 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
          this.rebuildLeftPanel();
       }
       this.rightContent.clearChildren();
+      if (groups.isEmpty()) {
+         this.rightContent.child(this.emptyStateCard(this.sideBudget() - 50, "gui.rulegroups.empty",
+               Component.translatable("gui.rulegroups.empty.hint2").getString()));
+      }
       for (RuleGroup group : groups) {
          this.rightContent.child(this.buildGroupEntry(group));
       }
    }
 
    private FlowLayout buildRow(RuleCommand cmd, List<TextBoxComponent> valueBoxes) {
-      FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(99), Sizing.fixed(14));
-      row.surface(UITheme.row());
+      FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(99), Sizing.fixed(20));
+      row.padding(Insets.horizontal(6));
+      row.gap(4);
+      row.surface(Surface.acrylic(UITheme.BG_ROW, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 6, false));
       row.verticalAlignment(VerticalAlignment.CENTER);
       row.horizontalAlignment(HorizontalAlignment.LEFT);
-      row.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> row.surface(UITheme.rowHover()));
-      row.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> row.surface(UITheme.row()));
+      row.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> row.surface(
+            Surface.acrylic(UITheme.BG_HOVER, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 6, false)));
+      row.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> row.surface(
+            Surface.acrylic(UITheme.BG_ROW, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 6, false)));
       String text = cmd.value() != null ? cmd.value() : "";
       TextBoxComponent box;
       int rowW = Math.max(200, this.editorWidth - 16);

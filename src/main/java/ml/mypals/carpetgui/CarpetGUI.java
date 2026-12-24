@@ -468,7 +468,7 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
     * carpet 自带 lang + 各 CarpetExtension.canHasTranslations() 提供的映射。我们从未实现
     * canHasTranslations，所以内置 seed 和用户 config 覆写永远不在查找路径上——这就是
     * "翻译从做到现在没生效"的根因。实现后，seed（28 条内置中文）+ config
-    * (carpetguiplus/translations/zh_cn.json 的用户覆写与机翻缓存) 将真正进入显示链路。
+    * (carpetguiplus/translations/zh_cn.json 的用户覆写) 将真正进入显示链路。
     */
    @Override
    public Map<String, String> canHasTranslations(String lang) {
@@ -495,7 +495,7 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
       } catch (Exception e) {
          LOGGER.warn("Failed to load built-in translation seed", e);
       }
-      // 2) 用户覆写 + 机翻缓存（优先级最高，覆盖 seed）
+      // 2) 用户覆写（优先级最高，覆盖 seed）
       try {
          java.nio.file.Path file = FabricLoader.getInstance().getConfigDir()
                  .resolve("carpetguiplus").resolve("translations").resolve("zh_cn.json");

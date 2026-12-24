@@ -32,10 +32,10 @@ public class ScreenTabBar {
    }
    public static void build(FlowLayout root, Tab activeTab, Runnable onLayoutChanged) {
       FlowLayout tabBar = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(7));
-      tabBar.surface(UITheme.row());
+      tabBar.surface(UITheme.inset());
       tabBar.verticalAlignment(VerticalAlignment.CENTER);
-      tabBar.gap(2);
-      tabBar.padding(Insets.of(2, 0, 4, 4));
+      tabBar.gap(4);
+      tabBar.padding(Insets.of(3, 3, 6, 6));
       // Equal-share tabs: the window width is split between the tabs after
       // reserving room for padding, gaps and the settings gear pinned to the
       // right edge, so narrow windows / large GUI scales truncate labels
@@ -53,16 +53,27 @@ public class ScreenTabBar {
          String shown = ScreenUtils.truncateWithEllipsis(fullLabel.getString(), Minecraft.getInstance().font, labelBudget);
          LabelComponent label = UIComponents.label(Component.literal(shown));
          label.maxWidth(labelBudget);
-         label.color(isActive ? Color.ofArgb(UITheme.TEXT_PRIMARY) : Color.ofArgb(UITheme.TEXT_SECONDARY));
+         label.color(isActive ? Color.ofArgb(UITheme.TEXT_PRIMARY) : Color.ofArgb(UITheme.TEXT_MUTED));
+         label.shadow(isActive);
          FlowLayout btn = UIContainers.horizontalFlow(Sizing.fixed(tabW), Sizing.fill(100));
          btn.verticalAlignment(VerticalAlignment.CENTER);
          btn.horizontalAlignment(HorizontalAlignment.CENTER);
          btn.padding(Insets.horizontal(6));
          btn.carpetGUI$tooltip(fullLabel);
          btn.carpetGUI$cursorStyle(CursorStyle.HAND);
-         btn.surface(isActive ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : Surface.BLANK);
+         // Pill tabs (mockup-C hierarchy, neutral acrylic): active tab is a
+         // rounded blue-accent pill with a soft shadow + bright shadowed
+         // label; inactive tabs are quiet rounded pills that lift on hover,
+         // so the selected state never relies on text color alone.
+         btn.surface(isActive
+               ? Surface.acrylic(UITheme.BG_SELECTED, UITheme.BORDER_ACCENT, UITheme.BORDER_HIGHLIGHT, 10, true)
+               : Surface.acrylic(UITheme.BG_ROW, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 10, false));
          btn.child(label);
          if (!isActive) {
+            btn.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> btn.surface(
+                  Surface.acrylic(UITheme.BG_HOVER, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 10, false)));
+            btn.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> btn.surface(
+                  Surface.acrylic(UITheme.BG_ROW, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 10, false)));
             btn.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, b) -> {
                onTabClick(tab);
                Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));

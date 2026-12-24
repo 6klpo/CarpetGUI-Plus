@@ -114,11 +114,6 @@ public class CarpetGUIClientPacketHandler {
       refreshCachedCategories(CarpetGUIClient.cachedCompleteRules.values());
       refreshDefaultAndFavoriteRules(payload.defaults(), fromRuleGroupScreen);
       String lang = getSelectedLanguage(client);
-      // Auto-translate rules that still lack a Chinese translation: apply in-memory
-      // immediately, persist to the override file in the background.
-      ml.mypals.carpetgui.translate.AutoTranslator.applyAutoTranslations(
-              new ArrayList<>(CarpetGUIClient.cachedCompleteRules.values()),
-              (label, task) -> client.execute(task));
       EXECUTOR.execute(() -> {
          RulesCacheManager.saveCache(new ArrayList(CarpetGUIClient.cachedCompleteRules.values()), payload.defaults(), lang);
          CarpetGUIClient.cachedManagers = RulesCacheManager.loadKnownManagers();
@@ -207,9 +202,6 @@ public class CarpetGUIClientPacketHandler {
 
          refreshCachedCategories(CarpetGUIClient.cachedCompleteRules.values());
          refreshDefaultAndFavoriteRules(payload.defaults(), fromRuleGroupScreen);
-         ml.mypals.carpetgui.translate.AutoTranslator.applyAutoTranslations(
-                 new ArrayList<>(CarpetGUIClient.cachedCompleteRules.values()),
-                 (label, task) -> client.execute(task));
          (new Thread(() -> {
             RulesCacheManager.saveRawCache(rawCache, mergedMap.values(), payload.defaults());
             CarpetGUIClient.cachedManagers = RulesCacheManager.loadKnownManagers();

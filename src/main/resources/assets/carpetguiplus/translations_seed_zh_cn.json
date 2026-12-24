@@ -1,5 +1,5 @@
 {
-  "//说明": "CarpetGUI Plus 内置中文兜底包：carpet 本体未收录中文名的常见规则（部分附描述）。机翻失败时也有中文可看；人工可继续在 config 的 zh_cn.json 修改。",
+  "//说明": "CarpetGUI Plus 内置中文兜底包：carpet 本体未收录中文名的常见规则（部分附描述）。未收录的规则显示英文原名；人工可继续在 config 的 zh_cn.json 修改。",
   "//格式": "carpet.rule.<规则id>.name / .desc",
   "carpet.rule.allowListingFakePlayers.name": "允许假人出现在玩家列表",
   "carpet.rule.allowListingFakePlayers.desc": "允许使用 /player 假人时显示在 Tab 玩家列表中",

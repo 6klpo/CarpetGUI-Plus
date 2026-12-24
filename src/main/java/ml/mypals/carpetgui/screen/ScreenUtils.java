@@ -84,6 +84,12 @@ public class ScreenUtils {
       wrapper.verticalAlignment(VerticalAlignment.CENTER);
       wrapper.horizontalAlignment(HorizontalAlignment.CENTER);
       wrapper.carpetGUI$cursorStyle(CursorStyle.HAND);
+      // Bare icons gave no hover affordance; a rounded chip lifts under
+      // the mouse and disappears at rest, so rows stay clean. Size is
+      // unchanged, so callers' control-width math still holds.
+      wrapper.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> wrapper.surface(
+            Surface.acrylic(UITheme.BG_HOVER, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 5, false)));
+      wrapper.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> wrapper.surface(Surface.BLANK));
       wrapper.child(makeTexture(initTex, w, h));
       wrapper.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
          Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
@@ -397,18 +403,64 @@ public class ScreenUtils {
       }
    }
 
+   // ------------------------------------------------------------------
+   // Mockup-C surfaces (neutral Windows-gray acrylic, no teal): rounded
+   // cards/pills shared by rule rows and generic buttons, matching the
+   // category cards / export pills RulesEditScreen already draws.
+   // Surface.acrylic clamps the radius to half the smaller side, so
+   // PILL_RADIUS simply means "fully rounded ends" at any height.
+   // ------------------------------------------------------------------
+
+   public static final int CARD_RADIUS = 8;
+   public static final int PILL_RADIUS = 999;
+
+   // Accent at a given alpha, derived from UITheme.ACCENT so the hue
+   // stays single-sourced in the theme.
+   private static int accentAlpha(int alpha) {
+      return (alpha << 24) | (UITheme.ACCENT & 0xFFFFFF);
+   }
+
+   // List card: subtle white fill at rest, lifted fill + brighter edge +
+   // soft shadow on hover. "Selected" (e.g. a modified rule) is a
+   // restrained accent tint rather than the full BG_SELECTED slab, so a
+   // list with many selected rows stays neutral gray overall. Shadow is
+   // hover-only: dozens of resting shadows would bleed into neighbours
+   // and multiply fill calls for no hierarchy gain.
+   public static Surface cardSurface(boolean hover, boolean selected) {
+      if (selected) {
+         return Surface.acrylic(accentAlpha(hover ? 0x47 : 0x26),
+               hover ? UITheme.BORDER_ACCENT : accentAlpha(0x66),
+               UITheme.BORDER_HIGHLIGHT, CARD_RADIUS, hover);
+      }
+      return Surface.acrylic(hover ? UITheme.BG_HOVER : UITheme.BG_ROW,
+            hover ? UITheme.BORDER_HIGHLIGHT : UITheme.BORDER_SUBTLE,
+            UITheme.BORDER_HIGHLIGHT, CARD_RADIUS, hover);
+   }
+
+   // Generic pill button: neutral fill at rest, accent tint + accent
+   // border + soft shadow on hover (same states as the export pills).
+   public static Surface pillSurface(boolean hover) {
+      return Surface.acrylic(hover ? UITheme.BG_SELECTED : UITheme.BG_HOVER,
+            hover ? UITheme.BORDER_ACCENT : UITheme.BORDER_SUBTLE,
+            UITheme.BORDER_HIGHLIGHT, PILL_RADIUS, hover);
+   }
+
    public static FlowLayout btn(Component label, Sizing ws, Sizing hs, Runnable action) {
       FlowLayout b = UIContainers.horizontalFlow(ws, hs);
-      b.surface(UITheme.rowHover());
+      // Was a flat BG_HOVER square in both states (hover was a no-op);
+      // now a rounded pill that visibly lifts on hover. Callers that
+      // re-apply their own surface after btn() (FakePlayerScreen) still
+      // win, since their subscribers run after these.
+      b.surface(pillSurface(false));
       b.verticalAlignment(VerticalAlignment.CENTER);
       b.horizontalAlignment(HorizontalAlignment.CENTER);
       b.carpetGUI$cursorStyle(CursorStyle.HAND);
-      b.padding(Insets.of(0, 0, 2, 2));
+      b.padding(Insets.of(0, 0, 4, 4));
       // Button captions stay on one line and ellipsize when FlowLayout
       // shrinks the button in a narrow row, instead of wrapping/clipping.
       b.child(UIComponents.label(label).color(Color.ofArgb(UITheme.TEXT_PRIMARY)).truncate(true));
-      b.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> b.surface(UITheme.rowHover()));
-      b.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> b.surface(UITheme.rowHover()));
+      b.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> b.surface(pillSurface(true)));
+      b.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> b.surface(pillSurface(false)));
       b.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
          Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
          action.run();

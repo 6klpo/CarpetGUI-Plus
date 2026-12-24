@@ -57,6 +57,13 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    private List<HistoryView> currentHistory = List.of();
    private int historyRendered = 0;
    private FlowLayout historyMoreButton = null;
+   /** Seq of the history entry clicked as rollback target, if any. */
+   private Long selectedHistorySeq = null;
+   /** Rendered history cards by seq, so selection highlight updates in place. */
+   private final java.util.Map<Long, FlowLayout> historyCards = new java.util.HashMap<>();
+   private FlowLayout historySelectionBar = null;
+   /** Two-step confirm for multi-layer rollback: first click arms, second runs. */
+   private boolean rollbackArmed = false;
    private int pendingRefreshTicks = 0;
    private PrefabPanel prefabPanel;
    private LabelComponent prefabNameLabel;
@@ -204,6 +211,8 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          this.showHistory();
       } else if (this.pendingView) {
          this.selectPending();
+      } else if (Integer.valueOf(0).equals(this.selectedLayerId)) {
+         this.selectBase();
       } else if (this.selectedLayerId != null && CarpetGUIClient.cachedRuleStackData != null) {
          for (RuleStackSyncPayload.LayerInfo layer : realLayers(CarpetGUIClient.cachedRuleStackData)) {
             if (layer.id() == this.selectedLayerId) {
@@ -246,10 +255,11 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       this.mainPanel = panel;
       panel.allowOverflow();
       this.changesLayout = UIContainers.verticalFlow(Sizing.fill(99), Sizing.content());
+      this.changesLayout.gap(4);
       ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(100), this.changesLayout);
       scroll.surface(Surface.flat(UITheme.BG_INSET));
       scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
-      scroll.padding(Insets.of(2, 2, 2, 2));
+      scroll.padding(Insets.of(5, 5, 5, 5));
       panel.child(scroll);
       return panel;
    }
@@ -271,12 +281,12 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       FlowLayout prefabBtns = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
       prefabBtns.gap(3);
       int prefabBtnBudget = Math.max(36, this.sideBudget() / 2 - 12);
-      FlowLayout switchBtn = ScreenUtils.btn(Component.literal(this.truncated(
+      FlowLayout switchBtn = this.pillBtn(Component.literal(this.truncated(
             Component.translatable("gui.rulestack.btn.switch").getString(), prefabBtnBudget)),
             Sizing.fill(49), Sizing.fill(100), () -> this.togglePrefabPanel(RuleStackScreen.PrefabPanel.LIST));
       switchBtn.carpetGUI$tooltip(Component.translatable("gui.rulestack.btn.switch"));
       prefabBtns.child(switchBtn);
-      FlowLayout newPrefabBtn = ScreenUtils.btn(Component.literal(this.truncated(
+      FlowLayout newPrefabBtn = this.pillBtn(Component.literal(this.truncated(
             Component.translatable("gui.rulestack.btn.new_prefab").getString(), prefabBtnBudget)),
             Sizing.fill(49), Sizing.fill(100), () -> this.togglePrefabPanel(RuleStackScreen.PrefabPanel.NEW_INPUT));
       newPrefabBtn.carpetGUI$tooltip(Component.translatable("gui.rulestack.btn.new_prefab"));
@@ -321,7 +331,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       boolean twoRows = this.sideBudget() < 230;
       int btnBudget = Math.max(36, (twoRows ? this.sideBudget() / 2 : this.sideBudget() / 4) - 12);
       Sizing btnW = Sizing.fill(twoRows ? 49 : 24);
-      FlowLayout pushButton = ScreenUtils.btn(Component.literal(this.truncated(
+      FlowLayout pushButton = this.pillBtn(Component.literal(this.truncated(
             Component.translatable("gui.rulestack.btn.push").getString(), btnBudget)), btnW, Sizing.fixed(16), () -> {
          String msg = this.pushMessageBox.getValue().trim();
          String var10001 = msg.isEmpty() ? "" : " " + msg;
@@ -333,7 +343,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       if (pushTooltip != null) {
          pushButton.tooltip(pushTooltip);
       }
-      FlowLayout popBtn = ScreenUtils.btn(Component.literal(this.truncated(
+      FlowLayout popBtn = this.pillBtn(Component.literal(this.truncated(
             Component.translatable("gui.rulestack.btn.pop").getString(), btnBudget)), btnW, Sizing.fixed(16), () -> {
          boolean selective = !this.selectedForUndo.isEmpty();
          if (selective) {
@@ -348,11 +358,11 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          CarpetGUIClientPacketHandler.send(new RequestRuleStackPayload());
       });
       popBtn.tooltip(Component.translatable("gui.rulestack.btn.pop.tip"));
-      FlowLayout discardBtn = ScreenUtils.btn(Component.literal(this.truncated(
+      FlowLayout discardBtn = this.pillBtn(Component.literal(this.truncated(
             Component.translatable("gui.rulestack.btn.discard").getString(), btnBudget))
             .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))),
             btnW, Sizing.fixed(16), () -> this.sendCmd("rulestack discard"));
-      FlowLayout exportBtn = ScreenUtils.btn(Component.literal(this.truncated(
+      FlowLayout exportBtn = this.pillBtn(Component.literal(this.truncated(
             Component.translatable("gui.rulestack.btn.export_history").getString(), btnBudget)),
             btnW, Sizing.fixed(16), this::exportLayerHistory);
       exportBtn.carpetGUI$tooltip(Component.translatable("gui.rulestack.btn.export_history"));
@@ -503,7 +513,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       nameBox.setSuggestion("…");
       nameBox.carpetGUI$focusGained().subscribe((FocusGained)(s) -> nameBox.setSuggestion(""));
       row.child(nameBox);
-      FlowLayout newButton = ScreenUtils.btn(Component.literal(this.truncated(
+      FlowLayout newButton = this.pillBtn(Component.literal(this.truncated(
             Component.translatable("gui.rulegroups.save").getString(), Math.max(30, this.sideBudget() / 4 - 8))),
             Sizing.fill(24), Sizing.fill(98), () -> {
          String n = nameBox.getValue().trim();
@@ -537,7 +547,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
             int pos = 0;
             // Full history is the default view: every recorded change,
             // newest first, including ones already undone/discarded.
-            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.history.all", new Object[]{String.valueOf(historyTotal)}).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))), (Long)null, 0, this.historyView, false, pos < total - 1, RuleStackScreen.NodeStyle.HISTORY, this::selectHistory));
+            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.history.title", new Object[]{String.valueOf(historyTotal)}).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))), (Long)null, 0, this.historyView, false, pos < total - 1, RuleStackScreen.NodeStyle.HISTORY, this::selectHistory));
             ++pos;
             if (hasPending) {
                boolean sel = !this.historyView && Integer.valueOf(-1).equals(this.selectedLayerId);
@@ -555,7 +565,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
                }
 
                boolean sel = !this.historyView && Integer.valueOf(layer.id()).equals(this.selectedLayerId);
-               this.timelineLayout.child(this.timelineNode(label, layer.timestamp(), layer.changes().size(), sel, pos > 0, pos < total - 1, isNextRedo ? RuleStackScreen.NodeStyle.FUTURE_NEXT : RuleStackScreen.NodeStyle.FUTURE, () -> this.selectLayer(layer, true)));
+               this.timelineLayout.child(this.timelineNode(label, layer.timestamp(), layer.changes().size(), sel, pos > 0, pos < total - 1, isNextRedo ? RuleStackScreen.NodeStyle.FUTURE_NEXT : RuleStackScreen.NodeStyle.FUTURE, () -> { this.rollbackArmed = false; this.selectLayer(layer, true); }));
                ++pos;
             }
 
@@ -567,11 +577,12 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
                   label.append(Component.literal("\"" + layer.message() + "\"").withStyle(ChatFormatting.UNDERLINE).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_PRIMARY & 0xFFFFFF))));
                }
 
-               this.timelineLayout.child(this.timelineNode(label, layer.timestamp(), layer.changes().size(), sel, pos > 0, pos < total - 1, i == layers.size() - 1 ? RuleStackScreen.NodeStyle.HEAD : RuleStackScreen.NodeStyle.NORMAL, () -> this.selectLayer(layer, false)));
+               this.timelineLayout.child(this.timelineNode(label, layer.timestamp(), layer.changes().size(), sel, pos > 0, pos < total - 1, i == layers.size() - 1 ? RuleStackScreen.NodeStyle.HEAD : RuleStackScreen.NodeStyle.NORMAL, () -> { this.rollbackArmed = false; this.selectLayer(layer, false); }));
                ++pos;
             }
 
-            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.base").withStyle(s -> s.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))), (Long)null, 0, false, pos > 0, false, RuleStackScreen.NodeStyle.BASE, (Runnable)null));
+            boolean baseSel = !this.historyView && Integer.valueOf(0).equals(this.selectedLayerId);
+            this.timelineLayout.child(this.timelineNode(Component.translatable("gui.rulestack.base").withStyle(s -> s.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))), (Long)null, 0, baseSel, pos > 0, false, RuleStackScreen.NodeStyle.BASE, () -> { this.rollbackArmed = false; this.selectBase(); }));
             this.buildBottomButtons();
          }
       }
@@ -599,9 +610,10 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       FlowLayout entry = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(36));
       entry.verticalAlignment(VerticalAlignment.CENTER);
       entry.padding(Insets.right(4));
+      entry.carpetGUI$margins(Insets.bottom(2));
       boolean isFuture = style == RuleStackScreen.NodeStyle.FUTURE || style == RuleStackScreen.NodeStyle.FUTURE_NEXT;
       if (selected) {
-         entry.surface(UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)));
+         entry.surface(Surface.acrylic(UITheme.BG_SELECTED, UITheme.BORDER_ACCENT, UITheme.BORDER_ACCENT, 6, false));
       } else if (isFuture) {
          entry.surface(UITheme.panel());
       }
@@ -751,6 +763,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
 
    private void selectHistory() {
       this.selectedLayerId = null;
+      this.rollbackArmed = false;
       this.showHistory();
       this.rebuildTimeline();
    }
@@ -772,19 +785,30 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          return;
       }
       this.changesLayout.clearChildren();
+      this.historyCards.clear();
       int total = this.currentHistory.isEmpty() ? 0 : this.currentHistory.get(0).total();
+      // One continuous, append-only list: changes, rollbacks and redos are
+      // all appended here and never removed; rolling back only adds entries
+      // (and marks the reverted ones), it does not erase the record.
       LabelComponent header = UIComponents.label(
-            Component.translatable("gui.rulestack.history.all", String.valueOf(total))
-                  .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))));
-      header.carpetGUI$margins(Insets.bottom(3));
+            Component.translatable("gui.rulestack.history.title", String.valueOf(total))
+                  .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_PRIMARY & 0xFFFFFF))));
       header.maxWidth(this.cardWidth());
       this.changesLayout.child(header);
+      LabelComponent hint = UIComponents.label(
+            Component.translatable("gui.rulestack.history.hint")
+                  .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
+      hint.maxWidth(this.cardWidth());
+      this.changesLayout.child(hint);
+      this.historySelectionBar = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+      this.changesLayout.child(this.historySelectionBar);
+      this.refreshHistorySelectionBar();
       if (total > this.currentHistory.size()) {
          // Server caps the synced tail; persisted history is complete.
          LabelComponent note = UIComponents.label(
                Component.translatable("gui.rulestack.history.truncated",
                      String.valueOf(this.currentHistory.size()), String.valueOf(total)).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))));
-         note.carpetGUI$margins(Insets.bottom(3));
+         note.carpetGUI$margins(Insets.bottom(1));
          note.maxWidth(this.cardWidth());
          this.changesLayout.child(note);
       }
@@ -802,12 +826,15 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       int from = this.historyRendered;
       int to = Math.min(this.currentHistory.size(), from + HISTORY_PAGE_SIZE);
       for (int i = from; i < to; ++i) {
-         this.changesLayout.child(this.historyCard(this.currentHistory.get(i)));
+         HistoryView entry = this.currentHistory.get(i);
+         FlowLayout card = this.historyCard(entry);
+         this.historyCards.put(entry.seq(), card);
+         this.changesLayout.child(card);
       }
       this.historyRendered = to;
       if (to < this.currentHistory.size()) {
          int remaining = this.currentHistory.size() - to;
-         this.historyMoreButton = ScreenUtils.btn(
+         this.historyMoreButton = this.pillBtn(
                Component.literal(this.truncated(Component.translatable(
                      "gui.rulestack.history.more", String.valueOf(remaining)).getString(), this.cardWidth() - 12)),
                Sizing.fill(100), Sizing.fixed(16), () -> {
@@ -823,9 +850,22 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
 
    private FlowLayout historyCard(HistoryView entry) {
       FlowLayout card = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-      card.surface(UITheme.panel());
-      card.padding(Insets.of(4, 4, 7, 7));
-      card.carpetGUI$margins(Insets.bottom(1));
+      boolean selected = Long.valueOf(entry.seq()).equals(this.selectedHistorySeq);
+      card.surface(cardSurface(selected));
+      card.padding(Insets.of(6, 6, 8, 8));
+      card.carpetGUI$cursorStyle(CursorStyle.HAND);
+      card.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> {
+         if (!Long.valueOf(entry.seq()).equals(this.selectedHistorySeq)) {
+            card.surface(cardSurface(false).and(Surface.acrylic(UITheme.BG_HOVER, 0, 0, 6, false)));
+         }
+      });
+      card.carpetGUI$mouseLeave().subscribe((MouseLeave)() ->
+            card.surface(cardSurface(Long.valueOf(entry.seq()).equals(this.selectedHistorySeq))));
+      card.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+         this.selectHistoryEntry(entry);
+         return true;
+      });
       if (entry.layer().changes().isEmpty()) {
          return card;
       }
@@ -860,7 +900,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       nameLabel.child(UIComponents.label(source));
       if (entry.undone()) {
          nameLabel.child(UIComponents.label(
-               Component.translatable("gui.rulestack.history.undone").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF)))));
+               Component.translatable("gui.rulestack.history.undone").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF)))));
       }
       card.child(nameLabel);
       StringBuilder meta = new StringBuilder(
@@ -875,7 +915,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       FlowLayout metaRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
       metaRow.padding(Insets.top(2));
       LabelComponent metaLabel = UIComponents.label(Component.literal(this.truncated(meta.toString(), this.cardWidth() - 4))
-            .withStyle(s -> s.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))));
+            .withStyle(s -> s.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
       metaLabel.maxWidth(Math.max(60, this.cardWidth() - 4));
       metaLabel.carpetGUI$tooltip(Component.literal(meta.toString()));
       metaRow.child(metaLabel);
@@ -901,6 +941,297 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       };
    }
 
+   // ---- Selectable rollback (mockup-C cards + "roll back to here") ----
+   //
+   // The backend has no "goto layer / goto history entry" command: only
+   // one-step pop (undo top layer, layer kept for redo), push (redo when
+   // there are no pending changes; with pending changes push would commit
+   // them and clear the redo frames, so redo-to-here is blocked then), and
+   // selective undo of pending rules. So a chosen target is translated
+   // here into N pops or N pushes. History itself is append-only on the
+   // server: executing a rollback appends rollback entries and marks the
+   // reverted ones, nothing is removed from the list above.
+
+   /** Rounded, separated card surface; accent-tinted when selected. Neutral theme grays only. */
+   private static Surface cardSurface(boolean selected) {
+      Surface base = Surface.acrylic(UITheme.BG_PANEL, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 6, false);
+      return selected
+            ? base.and(Surface.acrylic(UITheme.BG_SELECTED, UITheme.BORDER_ACCENT, UITheme.BORDER_ACCENT, 6, false))
+            : base;
+   }
+
+   /** Pill-ish button (radius = half the 16px height), neutral or accent-tinted. */
+   private FlowLayout pillBtn(Component label, Sizing w, Sizing h, Runnable action) {
+      return this.pillBtn(label, w, h, action, false);
+   }
+
+   private FlowLayout pillBtn(Component label, Sizing w, Sizing h, Runnable action, boolean accent) {
+      FlowLayout b = UIContainers.horizontalFlow(w, h);
+      b.verticalAlignment(VerticalAlignment.CENTER);
+      b.horizontalAlignment(HorizontalAlignment.CENTER);
+      b.padding(Insets.of(0, 0, 6, 6));
+      Surface base = accent
+            ? Surface.acrylic(UITheme.BG_SELECTED, UITheme.BORDER_ACCENT, UITheme.BORDER_ACCENT, 8, false)
+            : Surface.acrylic(UITheme.BG_ROW, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 8, false);
+      b.surface(base);
+      b.carpetGUI$cursorStyle(CursorStyle.HAND);
+      b.child(UIComponents.label(label).color(Color.ofArgb(UITheme.TEXT_PRIMARY)).truncate(true));
+      b.carpetGUI$mouseEnter().subscribe((MouseEnter)() ->
+            b.surface(base.and(Surface.acrylic(UITheme.BG_HOVER, 0, 0, 8, false))));
+      b.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> b.surface(base));
+      b.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+         action.run();
+         return true;
+      });
+      return b;
+   }
+
+   /** Steps needed to reach a target layer (0 = baseline). */
+   private record RollbackPlan(int pops, int pushes, boolean blockedByPending) {
+      boolean alreadyHere() {
+         return this.pops == 0 && this.pushes == 0;
+      }
+   }
+
+   /** Plan for target layer id (0 = baseline, &gt;0 = committed or future layer); null if it no longer exists. */
+   private RollbackPlan rollbackPlan(Integer targetId) {
+      RuleStackData data = CarpetGUIClient.cachedRuleStackData;
+      if (data == null || targetId == null) {
+         return null;
+      }
+      List<RuleStackSyncPayload.LayerInfo> layers = realLayers(data);
+      if (targetId == 0) {
+         return new RollbackPlan(layers.size(), 0, false);
+      }
+      for (int i = 0; i < layers.size(); ++i) {
+         if (layers.get(i).id() == targetId) {
+            return new RollbackPlan(layers.size() - 1 - i, 0, false);
+         }
+      }
+      List<RuleStackSyncPayload.LayerInfo> future = data.futureLayers();
+      for (int i = 0; i < future.size(); ++i) {
+         if (future.get(i).id() == targetId) {
+            // Next redo is the last future layer; push only redoes while
+            // nothing is pending (otherwise it commits and clears redo).
+            return new RollbackPlan(0, future.size() - i, !data.pendingChanges().isEmpty());
+         }
+      }
+      return null;
+   }
+
+   /**
+    * Maps a history entry to the layer-stack state right after it:
+    * rollback/redo entries carry their layer id in the detail; a manual
+    * entry maps to the earliest layer (committed or redoable) that was
+    * pushed at/after it containing exactly that transition. Returns the
+    * layer id, 0 for baseline, or null when no such layer exists (never
+    * pushed, redo frame already discarded, other prefab, prefab switch):
+    * entry-level rollback is not supported by the backend, so those
+    * entries can only be read, and the user picks a layer instead.
+    */
+   private Integer mapEntryToTarget(HistoryView entry) {
+      RuleStackData data = CarpetGUIClient.cachedRuleStackData;
+      if (data == null || (!entry.prefab().isEmpty() && !entry.prefab().equals(data.activePrefabName()))) {
+         return null;
+      }
+      List<RuleStackSyncPayload.LayerInfo> layers = realLayers(data);
+      List<RuleStackSyncPayload.LayerInfo> future = data.futureLayers();
+      if (("ROLLBACK".equals(entry.source()) || "REDO".equals(entry.source()))
+            && entry.detail().startsWith("#")) {
+         int id = (int) parseLong(entry.detail().substring(1), -1L);
+         if (id <= 0) {
+            return null;
+         }
+         for (int i = 0; i < layers.size(); ++i) {
+            if (layers.get(i).id() == id) {
+               // Redo target is the layer itself; rollback target is the
+               // state under it.
+               return "REDO".equals(entry.source()) ? id : (i > 0 ? layers.get(i - 1).id() : 0);
+            }
+         }
+         for (int i = 0; i < future.size(); ++i) {
+            if (future.get(i).id() == id) {
+               if ("REDO".equals(entry.source())) {
+                  return id;
+               }
+               // State after that pop: the layer under it, which is the
+               // next future entry (popped later) or the current head.
+               if (i + 1 < future.size()) {
+                  return future.get(i + 1).id();
+               }
+               return layers.isEmpty() ? 0 : layers.get(layers.size() - 1).id();
+            }
+         }
+         return null;
+      }
+      if (entry.layer().changes().isEmpty()) {
+         return null;
+      }
+      RuleStackSyncPayload.ChangeInfo c = entry.layer().changes().get(0);
+      RuleStackSyncPayload.LayerInfo best = null;
+      for (List<RuleStackSyncPayload.LayerInfo> pool : List.of(layers, future)) {
+         for (RuleStackSyncPayload.LayerInfo layer : pool) {
+            if (layer.timestamp() < entry.layer().timestamp()) {
+               continue;
+            }
+            for (RuleStackSyncPayload.ChangeInfo lc : layer.changes()) {
+               if (lc.ruleKey().equals(c.ruleKey())
+                     && lc.prevValue().equals(c.prevValue()) && lc.newValue().equals(c.newValue())
+                     && lc.prevIsDefault() == c.prevIsDefault() && lc.newIsDefault() == c.newIsDefault()
+                     && (best == null || layer.timestamp() < best.timestamp())) {
+                  best = layer;
+               }
+            }
+         }
+      }
+      return best == null ? null : best.id();
+   }
+
+   private void selectHistoryEntry(HistoryView entry) {
+      Long previous = this.selectedHistorySeq;
+      this.rollbackArmed = false;
+      // Clicking the selected entry again deselects it.
+      this.selectedHistorySeq = Long.valueOf(entry.seq()).equals(previous) ? null : entry.seq();
+      if (previous != null && this.historyCards.containsKey(previous)) {
+         this.historyCards.get(previous).surface(cardSurface(false));
+      }
+      if (this.selectedHistorySeq != null && this.historyCards.containsKey(entry.seq())) {
+         this.historyCards.get(entry.seq()).surface(cardSurface(true));
+      }
+      this.refreshHistorySelectionBar();
+   }
+
+   private void refreshHistorySelectionBar() {
+      if (this.historySelectionBar == null) {
+         return;
+      }
+      this.historySelectionBar.clearChildren();
+      if (this.selectedHistorySeq == null) {
+         return;
+      }
+      HistoryView entry = null;
+      for (HistoryView e : this.currentHistory) {
+         if (e.seq() == this.selectedHistorySeq) {
+            entry = e;
+            break;
+         }
+      }
+      if (entry == null) {
+         this.selectedHistorySeq = null;
+         return;
+      }
+      Integer target = this.mapEntryToTarget(entry);
+      Component selectedLabel = target == null
+            ? Component.translatable("gui.rulestack.rollback.selected_record")
+            : target == 0
+                  ? Component.translatable("gui.rulestack.rollback.selected_record_base")
+                  : Component.translatable("gui.rulestack.rollback.selected_record_layer", String.valueOf(target));
+      this.historySelectionBar.child(this.buildRollbackBar(target, selectedLabel, this::refreshHistorySelectionBar));
+   }
+
+   /**
+    * Selection bar shown above the list: what is selected, how many layers
+    * reaching it takes, and the pill "roll back to here" button (two-step
+    * confirm). Unreachable targets explain themselves instead of a button.
+    */
+   private FlowLayout buildRollbackBar(Integer targetId, Component selectedLabel, Runnable refresh) {
+      FlowLayout bar = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+      bar.surface(Surface.acrylic(UITheme.BG_INSET, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 6, false));
+      bar.padding(Insets.of(6, 6, 8, 8));
+      bar.gap(4);
+      LabelComponent sel = UIComponents.label(Component.literal(
+            this.truncated(selectedLabel.getString(), this.cardWidth() - 8))
+            .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
+      sel.maxWidth(Math.max(60, this.cardWidth() - 8));
+      sel.carpetGUI$tooltip(selectedLabel);
+      bar.child(sel);
+      RollbackPlan plan = this.rollbackPlan(targetId);
+      if (targetId == null || plan == null) {
+         bar.child(this.barHint("gui.rulestack.rollback.unmapped", UITheme.WARN_AMBER));
+         return bar;
+      }
+      if (plan.alreadyHere()) {
+         bar.child(this.barHint("gui.rulestack.rollback.already", UITheme.SUCCESS));
+         return bar;
+      }
+      if (plan.blockedByPending()) {
+         bar.child(this.barHint("gui.rulestack.rollback.pending_redo", UITheme.WARN_AMBER));
+         return bar;
+      }
+      String steps = Component.translatable(
+            plan.pops() > 0 ? "gui.rulestack.rollback.steps_pop" : "gui.rulestack.rollback.steps_redo",
+            String.valueOf(Math.max(plan.pops(), plan.pushes()))).getString();
+      RuleStackData data = CarpetGUIClient.cachedRuleStackData;
+      if (plan.pops() > 0 && data != null && !data.pendingChanges().isEmpty()) {
+         bar.child(this.barHint("gui.rulestack.rollback.pending_warn", UITheme.WARN_AMBER));
+      }
+      String buttonText = this.rollbackArmed
+            ? Component.translatable("gui.rulestack.rollback.confirm", steps).getString()
+            : Component.translatable("gui.rulestack.rollback.to_here").getString() + " · " + steps;
+      FlowLayout button = this.pillBtn(
+            Component.literal(this.truncated(buttonText, this.cardWidth() - 24)),
+            Sizing.fill(100), Sizing.fixed(18), () -> {
+               if (!this.rollbackArmed) {
+                  this.rollbackArmed = true;
+                  refresh.run();
+               } else {
+                  this.executeRollback(plan);
+               }
+            }, true);
+      button.carpetGUI$tooltip(Component.literal(buttonText));
+      bar.child(button);
+      return bar;
+   }
+
+   private LabelComponent barHint(String key, int color) {
+      Component text = Component.translatable(key);
+      LabelComponent hint = UIComponents.label(Component.literal(
+            this.truncated(text.getString(), this.cardWidth() - 8))
+            .withStyle(style -> style.withColor(TextColor.fromRgb(color & 0xFFFFFF))));
+      hint.maxWidth(Math.max(60, this.cardWidth() - 8));
+      hint.carpetGUI$tooltip(text);
+      return hint;
+   }
+
+   /** Runs the plan as repeated one-step pop/push commands, in order. */
+   private void executeRollback(RollbackPlan plan) {
+      this.rollbackArmed = false;
+      this.selectedHistorySeq = null;
+      for (int i = 0; i < plan.pops(); ++i) {
+         this.sendCmd("rulestack pop");
+      }
+      for (int i = 0; i < plan.pushes(); ++i) {
+         this.sendCmd("rulestack push");
+      }
+      this.sendCmd("rulestack status");
+      CarpetGUIClientPacketHandler.send(new RequestRuleStackPayload());
+   }
+
+   /** Rebuilds the current layer/base view (used to refresh its rollback bar). */
+   private void refreshLayerView() {
+      RuleStackData data = CarpetGUIClient.cachedRuleStackData;
+      if (data == null || this.selectedLayerId == null) {
+         return;
+      }
+      if (this.selectedLayerId == 0) {
+         this.selectBase();
+         return;
+      }
+      for (RuleStackSyncPayload.LayerInfo layer : realLayers(data)) {
+         if (layer.id() == this.selectedLayerId) {
+            this.selectLayer(layer, false);
+            return;
+         }
+      }
+      for (RuleStackSyncPayload.LayerInfo layer : data.futureLayers()) {
+         if (layer.id() == this.selectedLayerId) {
+            this.selectLayer(layer, true);
+            return;
+         }
+      }
+   }
+
    private void selectLayer(RuleStackSyncPayload.LayerInfo layer, boolean isFuture) {
       this.historyView = false;
       this.selectedLayerId = layer.id();
@@ -916,6 +1247,16 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       }
 
       this.rebuildChanges(layer.changes(), header, false);
+   }
+
+   /** Baseline as rollback target: reaching it pops every committed layer. */
+   private void selectBase() {
+      this.historyView = false;
+      this.selectedLayerId = 0;
+      this.rebuildTimeline();
+      this.rebuildChanges(List.of(),
+            Component.translatable("gui.rulestack.base").withStyle(s -> s.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))),
+            false);
    }
 
    private void selectPending() {
@@ -956,7 +1297,13 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
 
       if (this.changesLayout != null) {
          this.changesLayout.clearChildren();
-         if (changes.isEmpty()) {
+         if (!this.pendingView && this.selectedLayerId != null && this.selectedLayerId >= 0) {
+            Component selectedLabel = this.selectedLayerId == 0
+                  ? Component.translatable("gui.rulestack.rollback.selected_base")
+                  : Component.translatable("gui.rulestack.rollback.selected_layer", String.valueOf(this.selectedLayerId));
+            this.changesLayout.child(this.buildRollbackBar(this.selectedLayerId, selectedLabel, this::refreshLayerView));
+         }
+         if (changes.isEmpty() && !Integer.valueOf(0).equals(this.selectedLayerId)) {
             LabelComponent none = UIComponents.label(Component.translatable("gui.rulestack.no_changes").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
             none.maxWidth(this.cardWidth());
             this.changesLayout.child(none);
@@ -971,9 +1318,8 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
 
    private FlowLayout changeCard(RuleStackSyncPayload.ChangeInfo c) {
       FlowLayout card = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-      card.surface(UITheme.panel());
-      card.padding(Insets.of(4, 4, 7, 7));
-      card.carpetGUI$margins(Insets.bottom(1));
+      card.surface(cardSurface(false));
+      card.padding(Insets.of(6, 6, 8, 8));
       String managerId = c.managerId();
       if (managerId.startsWith("gamerule")) {
          managerId = managerId.split("\\$")[0];
@@ -1082,6 +1428,8 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       // pending diff. Pending/layer views are one timeline click away,
       // and selective undo still works from the pending view.
       this.selectedLayerId = null;
+      this.selectedHistorySeq = null;
+      this.rollbackArmed = false;
       this.historyView = true;
       this.rebuildTimeline();
       if (data != null) {

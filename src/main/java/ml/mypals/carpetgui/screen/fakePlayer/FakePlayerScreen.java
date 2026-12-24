@@ -67,10 +67,13 @@ import org.jetbrains.annotations.NotNull;
  * half and places one, press-drag distributes (left = even split, right =
  * one per slot), Shift+click quick-moves a stack to the other inventory
  * and Shift+hold sweeping across slots quick-moves every slot swept over.
- * The page polls the server once a second while open (and the server
- * re-syncs a few ticks after spawn/kill), so bots appearing or leaving
- * show up without a manual refresh; spawn/kill also render optimistically
- * in a "pending" state until the next sync confirms them.
+ * The panel never pauses singleplayer (see BaseOwoScreen), and the page
+ * polls the server every ~250ms while open (skipping drags, rebuilding
+ * only on change) plus a burst of syncs right after every action, so
+ * bots appearing or leaving show up immediately; spawn/kill also render
+ * optimistically in a "pending" state until the next sync confirms them.
+ * Clicking anywhere on a bot row selects it and opens its detail
+ * (inventory + actions) on the right.
  *
  * Layout is responsive to the window width (see the ScreenUtils
  * breakpoints): two columns normally, a narrower list when compact, and a
@@ -124,9 +127,11 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private int spawnControlsHeight = 16;
     private double pendingListScroll = -1;
     private double pendingInventoryScroll = -1;
-    private int pendingRefreshTicks = 0;
+    /** Ticks at which a post-action sync burst is due (see scheduleRefresh). */
+    private final java.util.TreeSet<Integer> pendingRefreshDue = new java.util.TreeSet<>();
     private int tickCounter = 0;
     private int lastSyncRequestTick = -100;
+    private int lastInventoryRequestTick = -100;
 
     /** Optimistic spawn/kill: name -> tick at which the pending state expires. */
     private final Map<String, Integer> pendingSpawn = new LinkedHashMap<>();
@@ -146,6 +151,8 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private final Set<Integer> dragSlots = new LinkedHashSet<>();
     private final Map<Integer, ItemSlotComponent> slotComponents = new HashMap<>();
     private boolean cursorReturnSent = false;
+    /** Latest inventory sync received mid-drag; applied on release. */
+    private FakePlayerInventoryPayload deferredInventory = null;
 
     @Override
     protected @NotNull OwoUIAdapter<FlowLayout> createAdapter() {
@@ -211,21 +218,23 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             this.pendingInventoryScroll = -1;
         }
         this.tickCounter++;
-        if (this.pendingRefreshTicks > 0 && --this.pendingRefreshTicks == 0) {
-            requestSync();
-            if (this.selectedName != null && this.dragMode == DRAG_NONE) {
-                sendAction(this.selectedName, FakePlayerActionPayload.ACTION_INVENTORY, 0, false);
-            }
+        // Post-action burst beats (~100/300/700ms after the click). The
+        // immediate beat already went out in scheduleRefresh itself.
+        while (!this.pendingRefreshDue.isEmpty()
+                && this.pendingRefreshDue.first() <= this.tickCounter) {
+            this.pendingRefreshDue.pollFirst();
+            requestSync(true);
+            requestInventorySync();
         }
-        // Once-a-second poll while the page is open: bots spawned/killed
-        // elsewhere (chat commands, other players) appear on their own.
-        // The inventory half is skipped mid-drag so a rebuild cannot
-        // interrupt a sweep/distribute gesture.
-        if (this.tickCounter % 20 == 0) {
+        // ~250ms poll while the page is open: bots spawned/killed
+        // elsewhere (chat commands, other players) and inventory changes
+        // appear on their own. Skipped mid-drag so a rebuild cannot
+        // interrupt a sweep/distribute gesture (the release sends its
+        // own burst); unchanged responses rebuild nothing (onSync /
+        // onInventory compare before rebuilding), so this stays cheap.
+        if (this.tickCounter % 5 == 0 && this.dragMode == DRAG_NONE) {
             requestSync();
-            if (this.selectedName != null && this.dragMode == DRAG_NONE) {
-                sendAction(this.selectedName, FakePlayerActionPayload.ACTION_INVENTORY, 0, false);
-            }
+            requestInventorySync();
         }
         boolean pendingChanged = expirePending(this.pendingSpawn) | expirePending(this.pendingKill);
         if (pendingChanged) {
@@ -309,7 +318,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     /** Usable width inside the inventory panel (padding + scrollbar reserved). */
     private int availWidth() {
-        return Math.max(90, rightWidth() - (computeNarrow() ? 16 : 12));
+        return Math.max(90, rightWidth() - (computeNarrow() ? 28 : 24));
     }
 
     private int slotGap() {
@@ -413,12 +422,34 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         return label;
     }
 
-    /** Fixed-width button; the label truncates to fit, full text on hover. */
+    /**
+     * Pill-ish button surface: fully rounded ends (radius = half height)
+     * over the neutral acrylic tints. ScreenUtils.btn repaints a flat
+     * hover fill on enter/leave, so re-apply the pill after it — these
+     * subscribers run after btn's own and win.
+     */
+    private static void pillSurface(FlowLayout button, int height, boolean highlighted) {
+        int radius = Math.max(3, height / 2);
+        Surface rest = Surface.acrylic(
+                highlighted ? UITheme.BG_SELECTED : UITheme.BG_ROW,
+                highlighted ? UITheme.BORDER_ACCENT : UITheme.BORDER_SUBTLE,
+                UITheme.BORDER_HIGHLIGHT, radius, false);
+        Surface hover = Surface.acrylic(
+                highlighted ? UITheme.BG_SELECTED : UITheme.BG_HOVER,
+                highlighted ? UITheme.BORDER_ACCENT : UITheme.BORDER_SUBTLE,
+                UITheme.BORDER_HIGHLIGHT, radius, false);
+        button.surface(rest);
+        button.carpetGUI$mouseEnter().subscribe((MouseEnter) () -> button.surface(hover));
+        button.carpetGUI$mouseLeave().subscribe((MouseLeave) () -> button.surface(rest));
+    }
+
+    /** Fixed-width pill button; label truncates to fit, full text on hover. */
     private FlowLayout fixedBtn(Component full, int width, int height, int color, Runnable action) {
         String plain = full.getString();
-        String shown = truncate(plain, width - 6);
+        String shown = truncate(plain, width - 10);
         FlowLayout button = ScreenUtils.btn(colored(shown, color),
                 Sizing.fixed(width), Sizing.fixed(height), action);
+        pillSurface(button, height, false);
         if (!shown.equals(plain)) {
             button.carpetGUI$tooltip(full);
         }
@@ -476,59 +507,56 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     // ------------------------------------------------------------------ left
 
     /**
-     * Name input + spawn/refresh, sized to the column it sits in. Wide
-     * enough columns get one row with the input taking the leftover width;
-     * narrow columns (compact list, small narrow windows) stack the input
-     * full-width above two equal buttons so nothing is squeezed out.
+     * Header controls, always stacked so nothing can overlap or truncate
+     * (beta.5 screenshot: input + spawn + refresh squeezed onto one row):
+     * the name input takes a full-width row of its own, then the four
+     * actions (spawn / refresh / spawn all / kill all) share the row(s)
+     * below — one row of four when the column is wide enough for the
+     * longest label, otherwise two rows of two. Same in narrow mode,
+     * where panelInner is the full window width.
      */
     private FlowLayout buildSpawnControls(int panelInner) {
-        Component spawnLabel = Component.translatable("gui.bots.spawn_new");
-        Component refreshLabel = Component.translatable("gui.bots.refresh");
-        int spawnW = Minecraft.getInstance().font.width(spawnLabel.getString()) + 8;
-        int refreshW = Minecraft.getInstance().font.width(refreshLabel.getString()) + 8;
-        int nameW = panelInner - spawnW - refreshW - 6;
-        boolean twoRows = nameW < 64;
-        // +18 for the batch row (spawn all / kill all) below.
-        this.spawnControlsHeight = (twoRows ? 34 : 16) + 18;
+        int inner = Math.max(60, panelInner);
+        // Four across needs ~48px per pill for "全部上线"/"Spawn all".
+        boolean fourAcross = inner >= 204;
+        int buttonRows = fourAcross ? 1 : 2;
+        // Input row 18 + gap 4 + button rows of 16 with 4px gaps.
+        this.spawnControlsHeight = 18 + 4 + buttonRows * 16 + (buttonRows - 1) * 4;
 
-        this.nameBox = UIComponents.textBox(Sizing.fixed(twoRows ? Math.max(40, panelInner) : nameW));
+        this.nameBox = UIComponents.textBox(Sizing.fixed(inner));
         // Long enough for a batch spec (bot*5 / bot1,bot2,...), not just one name.
         this.nameBox.setMaxLength(128);
         this.nameBox.setSuggestion(Component.translatable("gui.bots.name_hint").getString());
         this.nameBox.carpetGUI$focusGained().subscribe((FocusGained) (s) -> this.nameBox.setSuggestion(""));
 
         FlowLayout box = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-        box.gap(2);
-        if (!twoRows) {
+        box.gap(4);
+        FlowLayout inputRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+        inputRow.verticalAlignment(VerticalAlignment.CENTER);
+        inputRow.child(this.nameBox);
+        box.child(inputRow);
+
+        // Refresh is a manual sync burst, not just the throttled poll.
+        List<FlowLayout> buttons = new ArrayList<>();
+        int perRow = fourAcross ? 4 : 2;
+        int buttonW = Math.max(30, (inner - (perRow - 1) * 4) / perRow);
+        buttons.add(fixedBtn(Component.translatable("gui.bots.spawn_new"),
+                buttonW, 16, UITheme.TEXT_PRIMARY, this::spawnFromInput));
+        buttons.add(fixedBtn(Component.translatable("gui.bots.refresh"),
+                buttonW, 16, UITheme.TEXT_PRIMARY, this::scheduleRefresh));
+        buttons.add(fixedBtn(Component.translatable("gui.bots.spawn_all"),
+                buttonW, 16, UITheme.TEXT_PRIMARY, this::spawnAll));
+        buttons.add(fixedBtn(Component.translatable("gui.bots.kill_all"),
+                buttonW, 16, UITheme.DANGER, this::killAll));
+        for (int i = 0; i < buttons.size(); i += perRow) {
             FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
-            row.gap(3);
+            row.gap(4);
             row.verticalAlignment(VerticalAlignment.CENTER);
-            row.child(this.nameBox);
-            row.child(fixedBtn(spawnLabel, spawnW, 14, UITheme.TEXT_PRIMARY, this::spawnFromInput));
-            row.child(fixedBtn(refreshLabel, refreshW, 14, UITheme.TEXT_PRIMARY, this::requestSync));
+            for (int j = i; j < Math.min(i + perRow, buttons.size()); j++) {
+                row.child(buttons.get(j));
+            }
             box.child(row);
-        } else {
-            FlowLayout inputRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
-            inputRow.verticalAlignment(VerticalAlignment.CENTER);
-            inputRow.child(this.nameBox);
-            box.child(inputRow);
-            int buttonW = Math.max(30, (panelInner - 3) / 2);
-            FlowLayout buttonRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
-            buttonRow.gap(3);
-            buttonRow.verticalAlignment(VerticalAlignment.CENTER);
-            buttonRow.child(fixedBtn(spawnLabel, buttonW, 14, UITheme.TEXT_PRIMARY, this::spawnFromInput));
-            buttonRow.child(fixedBtn(refreshLabel, buttonW, 14, UITheme.TEXT_PRIMARY, this::requestSync));
-            box.child(buttonRow);
         }
-        int batchW = Math.max(30, (panelInner - 3) / 2);
-        FlowLayout batchRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
-        batchRow.gap(3);
-        batchRow.verticalAlignment(VerticalAlignment.CENTER);
-        batchRow.child(fixedBtn(Component.translatable("gui.bots.spawn_all"),
-                batchW, 14, UITheme.TEXT_PRIMARY, this::spawnAll));
-        batchRow.child(fixedBtn(Component.translatable("gui.bots.kill_all"),
-                batchW, 14, UITheme.DANGER, this::killAll));
-        box.child(batchRow);
         return box;
     }
 
@@ -540,15 +568,15 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private FlowLayout buildLeftPanel() {
         int panelW = leftWidth();
         FlowLayout panel = UIContainers.verticalFlow(Sizing.fixed(panelW), Sizing.fill(99));
-        panel.padding(Insets.of(2));
-        panel.gap(2);
-        panel.child(buildSpawnControls(panelW - 4));
+        panel.padding(Insets.of(6));
+        panel.gap(6);
+        panel.child(buildSpawnControls(panelW - 12));
         panel.child(buildNoticeLabel());
 
         this.listContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-        this.listContent.gap(2);
-        this.listContent.padding(Insets.of(2));
-        int scrollH = Math.max(40, contentHeight() - this.spawnControlsHeight - 24);
+        this.listContent.gap(4);
+        this.listContent.padding(Insets.of(4));
+        int scrollH = Math.max(40, contentHeight() - this.spawnControlsHeight - 42);
         this.listScroll = UIContainers.<FlowLayout>verticalScroll(
                 Sizing.fill(100), Sizing.fixed(scrollH), this.listContent);
         this.listScroll.surface(Surface.flat(UITheme.BG_INSET));
@@ -561,22 +589,22 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     /**
      * Narrow single column: spawn controls and a wrapped chip strip for
      * picking a bot stay pinned at the top, the selected bot's full row
-     * (state, position, spawn/kill/inventory/delete) sits under it, and
+     * (state, position, spawn/kill/delete) sits under it, and
      * the inventories scroll below. No function is dropped versus the
      * two-column layout.
      */
     private FlowLayout buildNarrowPanel() {
-        int inner = windowWidth() - 4;
+        int inner = windowWidth() - 12;
         FlowLayout panel = UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(99));
-        panel.padding(Insets.of(2));
-        panel.gap(2);
+        panel.padding(Insets.of(6));
+        panel.gap(6);
         panel.child(buildSpawnControls(inner));
         panel.child(buildNoticeLabel());
 
         this.listContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-        this.listContent.gap(2);
-        this.listContent.padding(Insets.of(2));
-        int chipsH = contentHeight() < 260 ? 34 : 48;
+        this.listContent.gap(4);
+        this.listContent.padding(Insets.of(4));
+        int chipsH = contentHeight() < 260 ? 40 : 56;
         this.listScroll = UIContainers.<FlowLayout>verticalScroll(
                 Sizing.fill(100), Sizing.fixed(chipsH), this.listContent);
         this.listScroll.surface(Surface.flat(UITheme.BG_INSET));
@@ -587,9 +615,9 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         panel.child(this.selectedContent);
 
         this.inventoryContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-        this.inventoryContent.gap(2);
+        this.inventoryContent.gap(4);
         int inventoryH = Math.max(48, contentHeight() - this.spawnControlsHeight
-                - chipsH - selectedRowHeightEstimate() - 26);
+                - chipsH - selectedRowHeightEstimate() - 48);
         this.inventoryScroll = UIContainers.<FlowLayout>verticalScroll(
                 Sizing.fill(100), Sizing.fixed(inventoryH), this.inventoryContent);
         this.inventoryScroll.surface(Surface.flat(UITheme.BG_INSET));
@@ -605,9 +633,9 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private int selectedRowHeightEstimate() {
         FakePlayersSyncPayload.BotInfo selected = findBot(this.selectedName);
         if (selected == null) {
-            return 22;
+            return 24;
         }
-        return selected.dimension() == null || selected.dimension().isEmpty() ? 48 : 62;
+        return selected.dimension() == null || selected.dimension().isEmpty() ? 56 : 72;
     }
 
     private FakePlayersSyncPayload.BotInfo findBot(String name) {
@@ -650,7 +678,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             return;
         }
         // Panel padding + list padding + scrollbar reserve.
-        int rowW = Math.max(80, leftWidth() - 14);
+        int rowW = Math.max(80, leftWidth() - 28);
         for (FakePlayersSyncPayload.BotInfo bot : shown) {
             this.listContent.child(buildBotRow(bot, rowW));
         }
@@ -664,13 +692,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                     Component.translatable("gui.bots.empty"), UITheme.TEXT_SECONDARY));
             return;
         }
-        int inner = Math.max(60, windowWidth() - 14);
+        int inner = Math.max(60, windowWidth() - 28);
         FlowLayout row = null;
         int rowUsed = 0;
         for (FakePlayersSyncPayload.BotInfo bot : shown) {
             int chipW = chipWidth(bot, inner);
             if (row == null || rowUsed + 3 + chipW > inner) {
-                row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(14));
+                row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
                 row.gap(3);
                 this.listContent.child(row);
                 rowUsed = 0;
@@ -705,9 +733,11 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private FlowLayout buildBotChip(FakePlayersSyncPayload.BotInfo bot, int chipW) {
         boolean selected = bot.name().equals(this.selectedName);
         String state = botStateText(bot);
-        FlowLayout chip = UIContainers.horizontalFlow(Sizing.fixed(chipW), Sizing.fixed(14));
-        chip.surface(selected ? UITheme.selected() : UITheme.row());
-        chip.padding(Insets.of(0, 0, 6, 6));
+        FlowLayout chip = UIContainers.horizontalFlow(Sizing.fixed(chipW), Sizing.fixed(16));
+        chip.surface(Surface.acrylic(selected ? UITheme.BG_SELECTED : UITheme.BG_ROW,
+                selected ? UITheme.BORDER_ACCENT : UITheme.BORDER_SUBTLE,
+                UITheme.BORDER_HIGHLIGHT, 8, false));
+        chip.padding(Insets.of(0, 0, 8, 8));
         chip.verticalAlignment(VerticalAlignment.CENTER);
         chip.carpetGUI$cursorStyle(CursorStyle.HAND);
         int nameBudget = chipW - 12
@@ -719,14 +749,22 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         chip.child(UIComponents.label(text));
         chip.carpetGUI$tooltip(Component.literal(bot.name() + " " + state));
         chip.carpetGUI$mouseDown().subscribe((MouseDown) (event, doubled) -> {
-            Minecraft.getInstance().getSoundManager().play(
-                    SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
-            this.selectedName = bot.name();
-            sendAction(bot.name(), FakePlayerActionPayload.ACTION_INVENTORY, 0, false);
-            rebuildList();
+            if (event.button() != 0) {
+                return false;
+            }
+            selectBot(bot.name());
             return true;
         });
         return chip;
+    }
+
+    /** Select a bot and open its detail (inventory + actions) at once. */
+    private void selectBot(String name) {
+        Minecraft.getInstance().getSoundManager().play(
+                SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        this.selectedName = name;
+        sendAction(name, FakePlayerActionPayload.ACTION_INVENTORY, 0, false);
+        rebuildList();
     }
 
     /** Narrow mode: the selected bot's full row under the chip strip. */
@@ -747,18 +785,31 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                     Component.translatable("gui.bots.inventory_hint"), UITheme.TEXT_SECONDARY));
             return;
         }
-        this.selectedContent.child(buildBotRow(selected, Math.max(80, windowWidth() - 4)));
+        this.selectedContent.child(buildBotRow(selected, Math.max(80, windowWidth() - 12)));
     }
 
     private FlowLayout buildBotRow(FakePlayersSyncPayload.BotInfo bot, int rowW) {
         boolean selected = bot.name().equals(this.selectedName);
         boolean spawning = this.pendingSpawn.containsKey(bot.name()) && !bot.online();
         boolean killing = this.pendingKill.containsKey(bot.name()) && bot.online();
-        int inner = Math.max(40, rowW - 6);
+        int inner = Math.max(40, rowW - 12);
         FlowLayout row = UIContainers.verticalFlow(Sizing.fixed(rowW), Sizing.content());
-        row.surface(selected ? UITheme.selected() : UITheme.row());
-        row.padding(Insets.of(3));
-        row.gap(2);
+        row.surface(Surface.acrylic(selected ? UITheme.BG_SELECTED : UITheme.BG_ROW,
+                selected ? UITheme.BORDER_ACCENT : UITheme.BORDER_SUBTLE,
+                UITheme.BORDER_HIGHLIGHT, 6, false));
+        row.padding(Insets.of(6));
+        row.gap(3);
+        row.carpetGUI$cursorStyle(CursorStyle.HAND);
+        // Whole row selects and opens the detail. Child buttons are
+        // dispatched first and consume their clicks, so spawn/kill/delete
+        // never also trigger selection.
+        row.carpetGUI$mouseDown().subscribe((MouseDown) (event, doubled) -> {
+            if (event.button() != 0) {
+                return false;
+            }
+            selectBot(bot.name());
+            return true;
+        });
 
         String state = botStateText(bot);
         int nameBudget = inner
@@ -788,18 +839,20 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                         UITheme.TEXT_PRIMARY, inner, () -> doSpawn(bot.name()));
             }
         }
-        addRowButton(buttons, widths, Component.translatable("gui.bots.inventory"),
-                UITheme.TEXT_PRIMARY, inner, () -> {
-                    this.selectedName = bot.name();
-                    sendAction(bot.name(), FakePlayerActionPayload.ACTION_INVENTORY, 0, false);
-                    rebuildList();
-                });
         if (!bot.online() && !spawning) {
             addRowButton(buttons, widths, Component.translatable("gui.bots.delete"),
                     UITheme.DANGER, inner, () -> {
+                        // Optimistic: drop the row (and its detail) now;
+                        // the sync burst restores it if the server refuses.
                         this.optimisticBots.remove(bot.name());
+                        this.bots.removeIf(b -> b.name().equals(bot.name()));
+                        if (bot.name().equals(this.selectedName)) {
+                            this.selectedName = null;
+                            this.inventory = null;
+                            rebuildInventory();
+                        }
+                        rebuildList();
                         sendAction(bot.name(), FakePlayerActionPayload.ACTION_DELETE_RECORD, 0, false);
-                        scheduleRefresh();
                     });
         }
         FlowLayout buttonRow = null;
@@ -807,7 +860,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         for (int i = 0; i < buttons.size(); i++) {
             int buttonW = widths.get(i);
             if (buttonRow == null || rowUsed + 3 + buttonW > inner) {
-                buttonRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(13));
+                buttonRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(15));
                 buttonRow.gap(3);
                 row.child(buttonRow);
                 rowUsed = 0;
@@ -837,9 +890,9 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     private void addRowButton(List<FlowLayout> buttons, List<Integer> widths,
                               Component label, int color, int inner, Runnable action) {
-        int width = Math.max(24, Math.min(inner,
-                Minecraft.getInstance().font.width(label.getString()) + 8));
-        buttons.add(fixedBtn(label, width, 13, color, action));
+        int width = Math.max(28, Math.min(inner,
+                Minecraft.getInstance().font.width(label.getString()) + 14));
+        buttons.add(fixedBtn(label, width, 15, color, action));
         widths.add(width);
     }
 
@@ -855,7 +908,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         this.pendingKill.remove(name);
         // Optimistic: show the bot as spawning immediately instead of
         // waiting for the join to become visible server-side. The next
-        // sync (delayed server re-sync or the 1s poll) confirms it; the
+        // sync (server re-sync, burst or poll) confirms it; the
         // pending state expires after ~5s if the spawn truly failed.
         this.pendingSpawn.put(name, this.tickCounter + 100);
         if (this.bots.stream().noneMatch(bot -> bot.name().equals(name))) {
@@ -864,7 +917,6 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         }
         rebuildList();
         sendAction(name, FakePlayerActionPayload.ACTION_SPAWN, 0, false);
-        scheduleRefresh();
     }
 
     private void doKill(String name) {
@@ -872,7 +924,6 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         this.pendingKill.put(name, this.tickCounter + 100);
         rebuildList();
         sendAction(name, FakePlayerActionPayload.ACTION_KILL, 0, false);
-        scheduleRefresh();
     }
 
     // ----------------------------------------------------------------- right
@@ -880,11 +931,11 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private FlowLayout buildRightPanel() {
         FlowLayout panel = UIContainers.verticalFlow(Sizing.fixed(rightWidth()), Sizing.fill(99));
         panel.surface(Surface.flat(UITheme.BG_INSET));
-        panel.padding(Insets.of(4));
+        panel.padding(Insets.of(8));
         this.inventoryContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-        this.inventoryContent.gap(2);
+        this.inventoryContent.gap(4);
         this.inventoryScroll = UIContainers.<FlowLayout>verticalScroll(
-                Sizing.fill(100), Sizing.fixed(Math.max(40, contentHeight() - 12)),
+                Sizing.fill(100), Sizing.fixed(Math.max(40, contentHeight() - 16)),
                 this.inventoryContent);
         this.inventoryScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
         panel.child(this.inventoryScroll);
@@ -947,10 +998,10 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         // bot, and the slot list must belong to the captured botName.
         FakePlayerInventoryPayload snapshot = this.inventory;
         int buttonW = Math.max(30, Math.min(160, (availWidth() - 3) / 2));
-        FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(14));
+        FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
         row.gap(3);
         row.child(fixedBtn(Component.translatable("gui.bots.take_all"),
-                buttonW, 13, UITheme.TEXT_PRIMARY, () -> {
+                buttonW, 15, UITheme.TEXT_PRIMARY, () -> {
                     List<Integer> slots = new ArrayList<>();
                     for (FakePlayerInventoryPayload.SlotInfo info : snapshot.botSlots()) {
                         if (!info.isEmpty()) {
@@ -960,7 +1011,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                     sendBatch(botName, slots);
                 }));
         row.child(fixedBtn(Component.translatable("gui.bots.give_all"),
-                buttonW, 13, UITheme.TEXT_PRIMARY, () -> {
+                buttonW, 15, UITheme.TEXT_PRIMARY, () -> {
                     List<Integer> slots = new ArrayList<>();
                     for (FakePlayerInventoryPayload.SlotInfo info : snapshot.playerSlots()) {
                         if (!info.isEmpty()) {
@@ -1006,7 +1057,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         buttons.add(actionBtn("gui.bots.action.swap_hands", buttonW,
                 () -> sendBotCommand(botName, CMD_SWAP_HANDS)));
         buttons.add(fixedBtn(Component.translatable("gui.bots.action.stop_all"),
-                buttonW, 13, UITheme.DANGER, () -> {
+                buttonW, 15, UITheme.DANGER, () -> {
                     this.attackContinuous = false;
                     this.useContinuous = false;
                     this.sneaking = false;
@@ -1014,7 +1065,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                     rebuildInventory();
                 }));
         for (int i = 0; i < buttons.size(); i += 3) {
-            FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(14));
+            FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
             row.gap(3);
             for (int j = i; j < Math.min(i + 3, buttons.size()); j++) {
                 row.child(buttons.get(j));
@@ -1024,7 +1075,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     private FlowLayout actionBtn(String key, int buttonW, Runnable action) {
-        return fixedBtn(Component.translatable(key), buttonW, 13, UITheme.TEXT_PRIMARY, action);
+        return fixedBtn(Component.translatable(key), buttonW, 15, UITheme.TEXT_PRIMARY, action);
     }
 
     private FlowLayout toggleBtn(String key, boolean on, int buttonW, Runnable action) {
@@ -1032,11 +1083,12 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         String state = Component.translatable(
                 on ? "gui.bots.action.on" : "gui.bots.action.off").getString();
         // Keep the on/off marker visible: only the base label truncates.
-        int baseBudget = buttonW - 6 - Minecraft.getInstance().font.width(" " + state);
+        int baseBudget = buttonW - 10 - Minecraft.getInstance().font.width(" " + state);
         String label = truncate(base, baseBudget) + " " + state;
         FlowLayout button = ScreenUtils.btn(
                 colored(label, on ? UITheme.ACCENT : UITheme.TEXT_MUTED),
-                Sizing.fixed(buttonW), Sizing.fixed(13), action);
+                Sizing.fixed(buttonW), Sizing.fixed(15), action);
+        pillSurface(button, 15, on);
         if (!label.equals(base + " " + state)) {
             button.carpetGUI$tooltip(Component.literal(base + " " + state));
         }
@@ -1051,7 +1103,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         LabelComponent label = UIComponents.label(colored(
                 truncate(Component.translatable(key).getString(), availWidth()),
                 UITheme.TEXT_SECONDARY));
-        label.carpetGUI$margins(Insets.top(4));
+        label.carpetGUI$margins(Insets.top(6));
         return label;
     }
 
@@ -1166,17 +1218,29 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         String botName = this.dragBotName;
         List<Integer> slots = new ArrayList<>(this.dragSlots);
         cancelDrag();
+        if (this.deferredInventory != null) {
+            FakePlayerInventoryPayload deferred = this.deferredInventory;
+            this.deferredInventory = null;
+            onInventory(deferred);
+        }
+        boolean refreshed = false;
         if (mode == DRAG_DISTRIBUTE && botName != null && !slots.isEmpty()) {
             if (slots.size() == 1) {
                 // Press-release without sweeping: plain place/merge/swap.
+                // sendAction already schedules the sync burst.
                 sendAction(botName, FakePlayerActionPayload.ACTION_CLICK_SLOT,
                         slots.get(0), right);
+                refreshed = true;
             } else if (Minecraft.getInstance().getConnection() != null) {
                 CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload(
                         botName, FakePlayerActionPayload.ACTION_DRAG_DISTRIBUTE, 0, right, slots));
             }
         }
-        // Shift-sweep already transferred slot by slot while sweeping.
+        // Shift-sweep already transferred slot by slot while sweeping;
+        // its mid-drag bursts only queued beats, so refresh now too.
+        if (!refreshed) {
+            scheduleRefresh();
+        }
     }
 
     private void cancelDrag() {
@@ -1222,6 +1286,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         if (this.selectedName != null && !payload.name().equals(this.selectedName)) {
             return;
         }
+        // Server re-syncs now arrive within ticks of an action, possibly
+        // mid-drag; rebuilding the slots then would break the gesture.
+        // Keep the newest snapshot and apply it on release instead.
+        if (this.dragMode != DRAG_NONE) {
+            this.deferredInventory = payload;
+            return;
+        }
         showNotice(payload.noticeKey(), payload.name());
         this.selectedName = payload.name();
         if (this.inventory != null
@@ -1261,10 +1332,20 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             return;
         }
         // Batch spec (bot*5, bot1,bot2, bot1-5): the server parses and
-        // validates every name; the list sync + polling show the result.
+        // validates every name. Mirror its expansion (capped like the
+        // server) for optimistic pending rows; the sync burst confirms
+        // or drops them.
         if (name.matches(".*[,;\\s*].*") || name.matches("[A-Za-z_][A-Za-z0-9_]*[0-9]+-[0-9]+")) {
+            for (String botName : expandBatchNames(name)) {
+                this.pendingKill.remove(botName);
+                this.pendingSpawn.put(botName, this.tickCounter + 160);
+                if (this.bots.stream().noneMatch(bot -> bot.name().equals(botName))) {
+                    this.optimisticBots.put(botName, new FakePlayersSyncPayload.BotInfo(
+                            botName, false, 0, 0, 0, "", 0, 0, "", 0, 0));
+                }
+            }
+            rebuildList();
             sendAction(name, FakePlayerActionPayload.ACTION_BATCH_SPAWN, 0, false);
-            scheduleRefresh();
             return;
         }
         doSpawn(name);
@@ -1279,7 +1360,6 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         }
         rebuildList();
         sendGlobalAction(FakePlayerActionPayload.ACTION_SPAWN_ALL);
-        scheduleRefresh();
     }
 
     private void killAll() {
@@ -1291,22 +1371,93 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         }
         rebuildList();
         sendGlobalAction(FakePlayerActionPayload.ACTION_KILL_ALL);
-        scheduleRefresh();
     }
 
+    /**
+     * Best-effort client mirror of the server's batch expansion
+     * (comma/space names, bot*5, bot1-5), capped at the server's batch
+     * limit of 20. Only used for optimistic rows — the server re-parses
+     * and validates authoritatively.
+     */
+    private static List<String> expandBatchNames(String spec) {
+        List<String> names = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String token : spec.trim().split("[,;\\s]+")) {
+            if (token.isEmpty()) {
+                continue;
+            }
+            List<String> expanded = new ArrayList<>();
+            java.util.regex.Matcher count = java.util.regex.Pattern
+                    .compile("^([A-Za-z0-9_]{1,14})[*xX]([0-9]{1,3})$").matcher(token);
+            java.util.regex.Matcher range = java.util.regex.Pattern
+                    .compile("^([A-Za-z_][A-Za-z0-9_]*?)([0-9]{1,3})-([0-9]{1,3})$").matcher(token);
+            if (count.matches()) {
+                int total = Math.min(20, Integer.parseInt(count.group(2)));
+                for (int i = 1; i <= total; i++) {
+                    expanded.add(count.group(1) + i);
+                }
+            } else if (range.matches()) {
+                int from = Integer.parseInt(range.group(2));
+                int to = Math.min(Integer.parseInt(range.group(3)), from + 19);
+                for (int i = from; i <= to; i++) {
+                    expanded.add(range.group(1) + i);
+                }
+            } else {
+                expanded.add(token);
+            }
+            for (String name : expanded) {
+                if (name.matches("[A-Za-z0-9_]{1,16}")
+                        && seen.add(name.toLowerCase(java.util.Locale.ROOT))
+                        && names.size() < 20) {
+                    names.add(name);
+                }
+            }
+        }
+        return names;
+    }
+
+    /**
+     * Sync burst after any action: one request right now plus beats at
+     * ~100/300/700ms (2/6/14 ticks), so join/leave/state changes land as
+     * soon as the server can see them instead of on the next poll. Beats
+     * deduplicate in the set, so overlapping actions don't multiply
+     * traffic. Mid-drag only the beats are queued (no immediate request
+     * per swept slot); the release schedules its own burst.
+     */
     private void scheduleRefresh() {
-        this.pendingRefreshTicks = 10;
+        if (this.dragMode == DRAG_NONE) {
+            requestSync(true);
+            requestInventorySync();
+        }
+        this.pendingRefreshDue.add(this.tickCounter + 2);
+        this.pendingRefreshDue.add(this.tickCounter + 6);
+        this.pendingRefreshDue.add(this.tickCounter + 14);
     }
 
     private void requestSync() {
-        // Throttle: poll + manual refresh + post-action refresh can land
-        // in the same tick; one list request per half second is plenty.
-        if (this.tickCounter - this.lastSyncRequestTick < 10) {
+        requestSync(false);
+    }
+
+    private void requestSync(boolean force) {
+        // Poll/manual requests throttle to one per 4 ticks (the 250ms
+        // poll is 5); forced post-action beats bypass that but never
+        // send twice in the same tick.
+        int sinceLast = this.tickCounter - this.lastSyncRequestTick;
+        if (sinceLast <= 0 || (!force && sinceLast < 4)) {
             return;
         }
         if (Minecraft.getInstance().getConnection() != null) {
             this.lastSyncRequestTick = this.tickCounter;
             CarpetGUIClientPacketHandler.send(new RequestFakePlayersPayload());
+        }
+    }
+
+    /** Re-request the open bot's inventory, unless a drag is in flight. */
+    private void requestInventorySync() {
+        if (this.selectedName != null && this.dragMode == DRAG_NONE
+                && this.tickCounter != this.lastInventoryRequestTick) {
+            this.lastInventoryRequestTick = this.tickCounter;
+            sendAction(this.selectedName, FakePlayerActionPayload.ACTION_INVENTORY, 0, false);
         }
     }
 
@@ -1317,6 +1468,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         }
         CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload(
                 botName, FakePlayerActionPayload.ACTION_TRANSFER_BATCH, 0, false, slots));
+        scheduleRefresh();
     }
 
     private void sendAction(String name, int action, int slot, boolean half) {
@@ -1324,6 +1476,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             return;
         }
         CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload(name, action, slot, half));
+        // Every mutating action (spawn/kill/delete/batch/bot command/
+        // slot click) refreshes immediately; pure reads (inventory poll,
+        // cursor return on close) must not, or refresh would loop.
+        if (action != FakePlayerActionPayload.ACTION_INVENTORY
+                && action != FakePlayerActionPayload.ACTION_RETURN_CURSOR) {
+            scheduleRefresh();
+        }
     }
 
     /** Whole-list actions (spawn all / kill all) carry no bot name. */
@@ -1332,5 +1491,6 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             return;
         }
         CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload("", action, 0, false));
+        scheduleRefresh();
     }
 }

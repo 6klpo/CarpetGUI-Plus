@@ -10,13 +10,15 @@ import ml.mypals.carpetgui.ui.core.Surface;
  * neutral gray or a white/black alpha overlay, so the only hue on screen is
  * the accent and the semantic colors.
  *
- * Layering (alphas stack, so the effective backdrop stays dark enough for
- * white text even over snow/sky):
+ * Layering (beta.5 feedback: the old stack read as a very dark, low-
+ * contrast translucent slab, so every tier moved up a step — lighter
+ * neutral grays, higher opacity, stronger borders/text):
  *  - BG_SCREEN is a light veil over the game; the game stays visible.
- *  - BG_PANEL (70% neutral) over that veil lands at ~82% dark neutral.
+ *  - BG_PANEL (85% #3C3C3C) over that veil lands as a solid mid-gray
+ *    acrylic that white text reads clearly against, even over snow/sky.
  *  - Rows/hover are white-alpha "subtle fills" (WinUI style): they lift
  *    whatever is underneath instead of painting another opaque gray.
- *  - Flyouts/dialogs float over content, so they are more opaque.
+ *  - Flyouts/dialogs float over content, so they are near-opaque.
  *
  * Accent discipline: ACCENT marks selection, switches and focus only.
  * Borders are hairline translucent white; the top edge gets a brighter
@@ -29,56 +31,57 @@ public final class UITheme {
     // ── Backgrounds (all ARGB, neutral gray / alpha overlays) ────────────
     /** Full-screen veil behind the window. Deliberately translucent so the
      *  game (blurred on 1.20.5+) shows through the acrylic. */
-    public static final int BG_SCREEN = 0x66202020;
-    /** Main window / panel acrylic tint: #2B2B2B at 70%. */
-    public static final int BG_PANEL = 0xB32B2B2B;
-    /** Floating flyout (dropdown): #2C2C2C at 85% — floats over content,
+    public static final int BG_SCREEN = 0x552E2E2E;
+    /** Main window / panel acrylic tint: #3C3C3C at 85%. */
+    public static final int BG_PANEL = 0xD93C3C3C;
+    /** Floating flyout (dropdown): #444444 at 94% — floats over content,
      *  so it must stay readable without the screen veil under it. */
-    public static final int BG_FLYOUT = 0xD92C2C2C;
+    public static final int BG_FLYOUT = 0xF0444444;
     /** Modal dialog acrylic: same tier as flyout. */
-    public static final int BG_DIALOG = 0xD92C2C2C;
-    /** A row inside a panel: white subtle fill, 6%. */
-    public static final int BG_ROW = 0x0FFFFFFF;
-    /** Hover state: white subtle fill, 14%. */
-    public static final int BG_HOVER = 0x24FFFFFF;
-    /** Selected state: Windows blue at 22% over the panel. */
-    public static final int BG_SELECTED = 0x384CC2FF;
-    /** Inset wells: search box, inputs, scroll areas. #1A1A1A at 40%,
-     *  darkens the panel beneath instead of replacing it. */
-    public static final int BG_INSET = 0x661A1A1A;
+    public static final int BG_DIALOG = 0xF0444444;
+    /** A row inside a panel: white subtle fill, 10%. */
+    public static final int BG_ROW = 0x1AFFFFFF;
+    /** Hover state: white subtle fill, 20% — clearly above BG_ROW. */
+    public static final int BG_HOVER = 0x33FFFFFF;
+    /** Selected state: Windows blue at 40% over the panel, so the active
+     *  tab/category reads at a glance instead of blending into hover. */
+    public static final int BG_SELECTED = 0x664CC2FF;
+    /** Inset wells: search box, inputs, scroll areas. #2E2E2E at 55%:
+     *  a step darker than the panel (recessed) without going near-black. */
+    public static final int BG_INSET = 0x8C2E2E2E;
     /** Translucent scrim behind modal dialogs: black at 50%. */
     public static final int BG_SCRIM = 0x80000000;
 
     // ── Borders: hairline translucent white + brighter top highlight ─────
-    /** Resting 1px border: white at 18%. */
-    public static final int BORDER_SUBTLE = 0x2EFFFFFF;
-    /** Top-edge highlight line: white at 35%. */
-    public static final int BORDER_HIGHLIGHT = 0x59FFFFFF;
-    /** Focus / checked outline: Windows blue at 70%. */
-    public static final int BORDER_ACCENT = 0xB34CC2FF;
+    /** Resting 1px border: white at 30%. */
+    public static final int BORDER_SUBTLE = 0x4DFFFFFF;
+    /** Top-edge highlight line: white at 50%. */
+    public static final int BORDER_HIGHLIGHT = 0x80FFFFFF;
+    /** Focus / checked outline: Windows blue at 90%. */
+    public static final int BORDER_ACCENT = 0xE64CC2FF;
 
     // ── Accent: Windows blue, used sparingly (selection/switch/focus) ────
     public static final int ACCENT = 0xFF4CC2FF;
     /** Accent hover lift. */
     public static final int ACCENT_HOVER = 0xFF5CC8FF;
     /** Accent pressed / dimmed: inactive tab strips, disabled hints. */
-    public static final int ACCENT_DIM = 0xFF2F7FA8;
+    public static final int ACCENT_DIM = 0xFF3A9AD6;
     /** Text/icon color on top of a filled accent surface. */
     public static final int TEXT_ON_ACCENT = 0xFF0A1A24;
     /** Gold kept only for the "modified" asterisk (semantic, not decorative). */
     public static final int MODIFIED_GOLD = 0xFFFFC24B;
     /** Warning / missing-translation hint amber. */
-    public static final int WARN_AMBER = 0xFFE0A24B;
+    public static final int WARN_AMBER = 0xFFFFB84D;
     /** Success green (rule changed ✓, value true). */
-    public static final int SUCCESS = 0xFF6FBF73;
+    public static final int SUCCESS = 0xFF7ED491;
     /** Danger red (value false, destructive buttons). */
-    public static final int DANGER = 0xFFE06C60;
+    public static final int DANGER = 0xFFFF7B6B;
 
     // ── Text tiers (white/grays, readable on the stacked acrylic) ────────
     public static final int TEXT_PRIMARY = 0xFFFFFFFF;
-    public static final int TEXT_SECONDARY = 0xFFC2C2C2;
-    public static final int TEXT_MUTED = 0xFF9A9A9A;
-    public static final int TEXT_DISABLED = 0xFF6E6E6E;
+    public static final int TEXT_SECONDARY = 0xFFDEDEDE;
+    public static final int TEXT_MUTED = 0xFFB8B8B8;
+    public static final int TEXT_DISABLED = 0xFF8A8A8A;
 
     // ── Surface helpers ───────────────────────────────────────────────────
     // Full acrylic (rounded + highlight border + soft shadow) is reserved

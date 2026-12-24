@@ -46,11 +46,6 @@ public class CarpetGUIConfigManager {
    /** Serializes config-file read/modify/write cycles (search history, UI config, seed merge). */
    private static final Object FILE_LOCK = new Object();
    /**
-    * Machine translation of untranslated rules. On by default; set
-    * {@code autoTranslate=false} in ui.properties to turn it off.
-    */
-   public static volatile boolean autoTranslate = true;
-   /**
     * Language rule names/descriptions are requested in. Defaults to Simplified
     * Chinese; set {@code ruleLanguage=en_us} in ui.properties to keep English.
     * (The gui.* interface text itself follows the game language as usual.)
@@ -96,7 +91,7 @@ public class CarpetGUIConfigManager {
          // offered for each key ("key<TAB>value"), so a corrected built-in
          // translation in an update replaces the old built-in copy — but only
          // while the entry still holds that exact offered value. Anything the
-         // user edited (or machine translation wrote) is never touched.
+         // user edited is never touched.
          Path seededMarker = translationsDir.resolve(".seeded-keys");
          synchronized (FILE_LOCK) {
          try (java.io.InputStream seedStream = CarpetGUIConfigManager.class
@@ -223,7 +218,6 @@ public class CarpetGUIConfigManager {
          categoryPanelWidth = clamp(readInt(props, "categoryPanelWidth", DEFAULT_CATEGORY_PANEL_WIDTH), MIN_CATEGORY_PANEL_WIDTH, MAX_CATEGORY_PANEL_WIDTH);
          setUiScale(readInt(props, "uiScale", DEFAULT_UI_SCALE));
          inputWidth = clamp(readInt(props, "inputWidth", DEFAULT_INPUT_WIDTH), MIN_INPUT_WIDTH, MAX_INPUT_WIDTH);
-         autoTranslate = readBoolean(props, "autoTranslate", true);
          ruleLanguage = normalizeRuleLanguage(props.getProperty("ruleLanguage"));
       }
    }
@@ -253,21 +247,6 @@ public class CarpetGUIConfigManager {
       return out.toString();
    }
 
-   private static boolean readBoolean(Properties props, String key, boolean fallback) {
-      String value = props.getProperty(key);
-      if (value == null) {
-         return fallback;
-      }
-      value = value.trim();
-      if (value.equalsIgnoreCase("true")) {
-         return true;
-      }
-      if (value.equalsIgnoreCase("false")) {
-         return false;
-      }
-      return fallback;
-   }
-
    /** Only plain locale ids are accepted; anything else defaults to zh_cn. */
    private static String normalizeRuleLanguage(String value) {
       if (value == null) {
@@ -275,17 +254,6 @@ public class CarpetGUIConfigManager {
       }
       String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
       return normalized.matches("[a-z]{2,3}(_[a-z]{2})?") ? normalized : "zh_cn";
-   }
-
-   /**
-    * Re-reads ui.properties so toggling {@code autoTranslate=false} takes
-    * effect without a restart. Cheap: called once per rules packet.
-    */
-   public static boolean isAutoTranslateEnabled() {
-      synchronized (FILE_LOCK) {
-         autoTranslate = readBoolean(readUiProperties(), "autoTranslate", true);
-         return autoTranslate;
-      }
    }
 
    /** Rule display language (default zh_cn; a manually set en_us is kept as-is). */
@@ -298,15 +266,15 @@ public class CarpetGUIConfigManager {
 
    public static void saveUiConfig() {
       synchronized (FILE_LOCK) {
-         // Start from the existing file so hand-added keys (autoTranslate,
-         // ruleLanguage, ...) survive a UI-settings save.
+         // Start from the existing file so hand-added keys (ruleLanguage,
+         // ...) survive a UI-settings save. (A stale autoTranslate key from
+         // older versions is simply carried along and ignored.)
          Properties props = readUiProperties();
          props.setProperty("menuWidth", String.valueOf(menuWidth));
          props.setProperty("menuHeight", String.valueOf(menuHeight));
          props.setProperty("categoryPanelWidth", String.valueOf(categoryPanelWidth));
          props.setProperty("uiScale", String.valueOf(uiScale));
          props.setProperty("inputWidth", String.valueOf(inputWidth));
-         props.setProperty("autoTranslate", String.valueOf(autoTranslate));
          props.setProperty("ruleLanguage", ruleLanguage);
 
          try {
@@ -316,7 +284,6 @@ public class CarpetGUIConfigManager {
 
             try (Writer writer = Files.newBufferedWriter(UI_CONFIG_FILE)) {
                props.store(writer, "CarpetGUI UI Configuration (sizes are percentages; "
-                       + "autoTranslate=false disables machine translation, "
                        + "ruleLanguage sets the rule display language, default zh_cn)");
             }
          } catch (IOException e) {

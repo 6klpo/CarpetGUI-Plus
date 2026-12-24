@@ -84,7 +84,7 @@ public class CarpetGUIServerPacketHandler {
                // The bot may only become visible in the player list a few
                // ticks after the spawn command returns; re-sync shortly
                // after instead of leaving the page stale until a manual
-               // refresh (the client also polls once a second).
+               // refresh (the client also polls every ~250ms).
                scheduleResync(server, player, manager, name);
             }
             case FakePlayerActionPayload.ACTION_KILL -> {
@@ -140,21 +140,22 @@ public class CarpetGUIServerPacketHandler {
                FakePlayerManager.BatchResult result = manager.batchSpawn(player, name);
                sendFakePlayers(player, new FakePlayersSyncPayload(
                        manager.listBots(), result.noticeKey(), result.noticeArg()));
-               // Staggered joins can take ~2s for a full batch.
-               scheduleResync(server, player, manager, "", 10, 30, 60);
+               // Staggered joins can take ~2s for a full batch; the
+               // client's 250ms poll covers the tail.
+               scheduleResync(server, player, manager, "", 1, 5, 15);
             }
             case FakePlayerActionPayload.ACTION_SPAWN_ALL -> {
                FakePlayerManager.BatchResult result = manager.spawnAll(player);
                sendFakePlayers(player, new FakePlayersSyncPayload(
                        manager.listBots(), result.noticeKey(), result.noticeArg()));
-               scheduleResync(server, player, manager, "", 10, 30, 60);
+               scheduleResync(server, player, manager, "", 1, 5, 15);
             }
             case FakePlayerActionPayload.ACTION_KILL_ALL -> {
                manager.returnCursor(player);
                FakePlayerManager.BatchResult result = manager.killAll();
                sendFakePlayers(player, new FakePlayersSyncPayload(
                        manager.listBots(), result.noticeKey(), result.noticeArg()));
-               scheduleResync(server, player, manager, "", 10, 30);
+               scheduleResync(server, player, manager, "", 1, 5, 15);
             }
             case FakePlayerActionPayload.ACTION_RETURN_CURSOR -> {
                manager.returnCursor(player);
@@ -171,13 +172,15 @@ public class CarpetGUIServerPacketHandler {
    /**
     * Re-send the bot list + open inventory a few ticks after an action
     * whose effect (join/leave, sneak state) may only be visible then.
-    * Two beats (3 and 10 ticks) cover slow joins without spamming: each
-    * is one small list packet plus one inventory snapshot, and only for
-    * the player who pressed the button.
+    * Three quick beats (1, 5 and 15 ticks) land the change as soon as
+    * it is visible without spamming: each is one small list packet plus
+    * one inventory snapshot, and only for the player who pressed the
+    * button. The panel no longer pauses singleplayer, so these delays
+    * are real game ticks while it stays open.
     */
    private static void scheduleResync(MinecraftServer server, ServerPlayer player,
                                       FakePlayerManager manager, String name) {
-      scheduleResync(server, player, manager, name, 3, 10);
+      scheduleResync(server, player, manager, name, 1, 5, 15);
    }
 
    private static void scheduleResync(MinecraftServer server, ServerPlayer player,

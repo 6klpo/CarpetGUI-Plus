@@ -39,6 +39,18 @@ import net.minecraft.sounds.SoundEvents;
 public class RuleWidget {
    private static final int NARROW_INPUT_WIDTH = 70;
    private static final int INPUT_TEXT_PADDING = 12;
+   // Mockup-C card geometry: one pitch for every row (narrow included)
+   // so the scroll-list rhythm never changes with content. Separation
+   // comes from the bottom margin — rulesListLayout itself has no gap.
+   private static final int ROW_HEIGHT = 30;
+   private static final int ROW_SEPARATION = 4;
+   private static final int ROW_PADDING_V = 5;
+   private static final int ROW_PADDING_LEFT = 10;
+   private static final int ROW_PADDING_RIGHT = 8;
+   private static final int ROW_COLUMN_GAP = 8;
+   private static final int CONTROL_GAP = 6;
+   // Horizontal chrome the name/control columns cannot use.
+   private static final int ROW_CHROME = ROW_PADDING_LEFT + ROW_PADDING_RIGHT + ROW_COLUMN_GAP;
    private final RuleData ruleData;
    private final RulesEditScreen screen;
    private final String orgName;
@@ -54,6 +66,7 @@ public class RuleWidget {
    private boolean isFavorited;
    private boolean currentBoolValue;
    private FlowLayout row;
+   private boolean hovered;
    private LabelComponent nameLabel;
    private LabelComponent catsLabel;
    private FlowLayout wideInputWrapper;
@@ -90,14 +103,50 @@ public class RuleWidget {
    // The row is built once and reused across searches/category switches.
    public FlowLayout getRow() {
       if (this.row == null) {
-         this.row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(25));
-         this.row.surface(UITheme.panel());
-         this.row.padding(Insets.of(2, 2, 5, 5));
+         this.row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(ROW_HEIGHT));
+         // Rounded card, not UITheme.panel(): the panel fill is the same
+         // opaque gray as the window, so rows used to vanish into one
+         // slab with no separation. The card is a subtle white fill over
+         // the panel, lifted on hover; modified rules get the selected
+         // accent tint (see ScreenUtils.cardSurface).
+         this.row.padding(Insets.of(ROW_PADDING_V, ROW_PADDING_V, ROW_PADDING_LEFT, ROW_PADDING_RIGHT));
+         this.row.carpetGUI$margins(Insets.of(0, ROW_SEPARATION, 0, 0));
+         this.row.gap(ROW_COLUMN_GAP);
          this.row.verticalAlignment(VerticalAlignment.CENTER);
+         this.row.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> {
+            this.hovered = true;
+            this.applyRowSurface();
+         });
+         this.row.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> {
+            this.hovered = false;
+            this.applyRowSurface();
+         });
          this.buildContent();
+      } else {
+         // Remount (search/category switch): a stale hover flag would
+         // leave the card lifted under a mouse no longer over it.
+         this.hovered = false;
+         this.applyRowSurface();
       }
 
       return this.row;
+   }
+
+   // Card state from hover + modified; called on enter/leave, remount
+   // and every content rebuild (value changes flip the selected tint).
+   private void applyRowSurface() {
+      if (this.row != null) {
+         boolean modified = !Objects.equals(this.ruleData.value, this.ruleData.defaultValue);
+         this.row.surface(ScreenUtils.cardSurface(this.hovered, modified));
+      }
+   }
+
+   // Categories line: muted secondary text. Accent is for selection /
+   // focus only — painting every row's categories bright blue was the
+   // loudest part of the old rows. Search matches still highlight.
+   private MutableComponent catsComponent(String query) {
+      return ScreenUtils.highlight(this.truncated(this.catsText, this.nameBudget), query)
+            .copy().withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF)));
    }
 
    // Highlight depends on the query, so this must be called before every mount.
@@ -110,7 +159,7 @@ public class RuleWidget {
       if (this.row != null) {
          this.nameLabel.text(this.nameText(newQuery));
          if (this.catsLabel != null) {
-            this.catsLabel.text(ScreenUtils.highlight(this.truncated(this.catsText, this.nameBudget), newQuery).copy().withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
+            this.catsLabel.text(this.catsComponent(newQuery));
          }
          this.nameLabel.tooltip(ScreenUtils.buildTooltip(this.ruleData, newQuery));
       }
@@ -163,33 +212,39 @@ public class RuleWidget {
       // Fixed control cluster on the right, name column takes the rest and
       // truncates: controls are never squeezed by a long rule name, and the
       // name never pushes controls off the row on narrow windows.
+      // Value may have just changed (refresh after an edit): sync the
+      // card's selected tint before rebuilding the controls.
+      this.applyRowSurface();
       int iconCount = 1 + (this.isGamerule ? 0 : 1)
             + (!Objects.equals(this.ruleData.value, this.ruleData.defaultValue) ? 1 : 0);
-      int iconsW = iconCount * 12 + iconCount * 4;
+      int iconsW = iconCount * 12 + iconCount * CONTROL_GAP;
       int mainControlW = this.isTrueFalseRule ? 30
             : !this.ruleData.suggestions.isEmpty() ? this.computeSuggestionWidth() : this.computeInputWidth();
       int rowW = this.rowWidth();
       // Keep at least ~76px for the name: shrink a wide input before the name.
-      if (!this.isTrueFalseRule && rowW - 10 - iconsW - mainControlW < 76) {
-         mainControlW = Math.max(MIN_INPUT_PX, rowW - 10 - iconsW - 76);
+      if (!this.isTrueFalseRule && rowW - ROW_CHROME - iconsW - mainControlW < 76) {
+         mainControlW = Math.max(MIN_INPUT_PX, rowW - ROW_CHROME - iconsW - 76);
       }
       this.mainControlWidth = mainControlW;
       this.controlWidth = mainControlW + iconsW;
-      this.nameBudget = Math.max(48, rowW - 10 - this.controlWidth - 4);
+      this.nameBudget = Math.max(48, rowW - ROW_CHROME - this.controlWidth);
       FlowLayout leftCol = UIContainers.verticalFlow(Sizing.fixed(this.nameBudget), Sizing.fill(100));
       leftCol.verticalAlignment(VerticalAlignment.CENTER);
-      boolean modified = !Objects.equals(this.ruleData.value, this.ruleData.defaultValue);
+      leftCol.gap(2);
       this.nameLabel = UIComponents.label(this.nameText(this.query));
       this.nameLabel.maxWidth(this.nameBudget);
-      this.nameLabel.color(modified ? Color.ofArgb(UITheme.MODIFIED_GOLD) : Color.ofArgb(UITheme.TEXT_PRIMARY));
+      // Hierarchy: name stays primary white; "modified" is carried by
+      // the gold marker in nameText plus the card's selected tint, not
+      // by painting the whole name gold.
+      this.nameLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       this.nameLabel.tooltip(ScreenUtils.buildTooltip(this.ruleData, this.query));
       leftCol.child(this.nameLabel);
       // Categories line is the first thing to go when space is tight; the
       // full text remains in the name tooltip.
       if (!this.narrow() && this.nameBudget >= 110) {
-         this.catsLabel = UIComponents.label(ScreenUtils.highlight(this.truncated(this.catsText, this.nameBudget), this.query).copy().withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
+         this.catsLabel = UIComponents.label(this.catsComponent(this.query));
          this.catsLabel.maxWidth(this.nameBudget);
-         this.catsLabel.color(Color.ofArgb(UITheme.TEXT_SECONDARY));
+         this.catsLabel.color(Color.ofArgb(UITheme.TEXT_MUTED));
          leftCol.child(this.catsLabel);
       } else {
          this.catsLabel = null;
@@ -197,8 +252,10 @@ public class RuleWidget {
       row.child(leftCol);
       FlowLayout rightCol = UIContainers.horizontalFlow(Sizing.fixed(this.controlWidth), Sizing.fill(100));
       rightCol.horizontalAlignment(HorizontalAlignment.RIGHT);
-      rightCol.verticalAlignment(VerticalAlignment.TOP);
-      rightCol.gap(4);
+      // Centered in the taller card; TOP pinned controls to the card's
+      // top edge and read as misaligned against the two-line name.
+      rightCol.verticalAlignment(VerticalAlignment.CENTER);
+      rightCol.gap(CONTROL_GAP);
       if (this.isTrueFalseRule) {
          rightCol.child(this.buildBoolToggle());
       } else {
@@ -270,6 +327,11 @@ public class RuleWidget {
    private FlowLayout buildBoolToggle() {
       FlowLayout wrapper = UIContainers.horizontalFlow(Sizing.fixed(30), Sizing.fixed(13));
       wrapper.carpetGUI$cursorStyle(CursorStyle.HAND);
+      // Hover chip behind the switch texture, same affordance as the
+      // icon toggles; transparent at rest so the switch reads alone.
+      wrapper.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> wrapper.surface(
+            Surface.acrylic(UITheme.BG_HOVER, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 6, false)));
+      wrapper.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> wrapper.surface(Surface.BLANK));
       wrapper.child(ScreenUtils.makeTexture(this.currentBoolValue ? ScreenUtils.TRUE_TEX : ScreenUtils.FALSE_TEX, 30, 13));
       wrapper.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
          Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
@@ -368,18 +430,25 @@ public class RuleWidget {
       }
 
       FlowLayout valueButton = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
-      valueButton.padding(Insets.of(2, 2, 4, 4));
-      // Opaque inset background + hairline border so the control reads as a widget
-      // (the translucent row surface was invisible against the dark panel).
-      valueButton.surface(Surface.flat(UITheme.BG_INSET).and(Surface.outline(UITheme.BORDER_ACCENT)));
-      LabelComponent valueLabel = UIComponents.label(Component.literal(this.truncated(this.ruleData.value, w - 20)));
+      valueButton.padding(Insets.of(2, 2, 8, 6));
+      valueButton.gap(2);
+      valueButton.verticalAlignment(VerticalAlignment.CENTER);
+      // Rounded inset pill so the control reads as a widget on the card.
+      // Accent border is the hover/focus cue only — at rest it was a
+      // permanent bright-blue square outline on every preset row.
+      Surface valueRest = Surface.acrylic(UITheme.BG_INSET, UITheme.BORDER_SUBTLE,
+            UITheme.BORDER_HIGHLIGHT, ScreenUtils.PILL_RADIUS, false);
+      Surface valueHover = Surface.acrylic(UITheme.BG_HOVER, UITheme.BORDER_ACCENT,
+            UITheme.BORDER_HIGHLIGHT, ScreenUtils.PILL_RADIUS, true);
+      valueButton.surface(valueRest);
+      LabelComponent valueLabel = UIComponents.label(Component.literal(this.truncated(this.ruleData.value, w - 24)));
       valueLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
-      valueLabel.maxWidth(Math.max(24, w - 20));
+      valueLabel.maxWidth(Math.max(24, w - 24));
       valueButton.child(valueLabel);
       valueButton.child(UIComponents.label(Component.literal("▾")).color(Color.ofArgb(UITheme.ACCENT)));
       valueButton.carpetGUI$tooltip(Component.literal(this.ruleData.value));
-      valueButton.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> valueButton.surface(Surface.flat(UITheme.BG_HOVER).and(Surface.outline(UITheme.BORDER_ACCENT))));
-      valueButton.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> valueButton.surface(Surface.flat(UITheme.BG_INSET).and(Surface.outline(UITheme.BORDER_ACCENT))));
+      valueButton.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> valueButton.surface(valueHover));
+      valueButton.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> valueButton.surface(valueRest));
       valueButton.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
          Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
          FlowLayout root = this.screen.rootComponent();

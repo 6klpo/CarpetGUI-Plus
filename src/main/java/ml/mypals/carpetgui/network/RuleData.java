@@ -67,8 +67,7 @@ public class RuleData {
       if (((String)((Map.Entry)this.categories.get(0)).getKey()).equals("gamerule")) {
          this.isGamerule = true;
          // T22: gamerule names have official translations in vanilla lang files —
-         // resolve them client-side instead of leaving raw keys (which the machine
-         // translator then mangles into mixed garbage).
+         // resolve them client-side instead of leaving raw keys.
          this.localName = Component.translatable(
                  this.localName == null || this.localName.isEmpty() ? this.name : this.localName).getString();
          this.localDescription = Component.translatable(this.localDescription).getString();

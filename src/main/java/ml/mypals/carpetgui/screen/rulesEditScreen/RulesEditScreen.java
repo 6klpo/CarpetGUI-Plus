@@ -84,7 +84,6 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    private FlowLayout rulesListLayout;
    private FlowLayout categoriesListLayout;
    private LabelComponent currentCategoryLabel;
-   private LabelComponent translationHintLabel;
    private TextBoxComponent searchBox;
    private FlowLayout searchHistoryRow;
    private String lastRecordedQuery = "";
@@ -155,7 +154,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       int windowW = Math.max(240, ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width)));
       this.narrowMode = ScreenUtils.isNarrow(ScreenUtils.virtualWidth(this.width)) || ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)) <= 0;
       this.sidePanelWidth = this.narrowMode ? 0 : Math.max(120, ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)));
-      this.mainPanelWidth = this.narrowMode ? windowW : Math.max(220, windowW - this.sidePanelWidth);
+      this.mainPanelWidth = this.narrowMode ? windowW - 4 : Math.max(220, windowW - this.sidePanelWidth - 10);
       if (!this.narrowMode && this.mainPanelWidth + this.sidePanelWidth > windowW) {
          this.sidePanelWidth = Math.max(110, windowW - this.mainPanelWidth);
       }
@@ -176,8 +175,36 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private int rulesScrollHeight() {
-      int panelH = this.narrowMode ? this.contentHeight() - 117 : this.contentHeight();
-      return Math.max(60, panelH - 10 - 22 - this.searchHistoryHeight);
+      int panelH = this.narrowMode ? this.contentHeight() - 125 : this.contentHeight();
+      // Panel padding/gaps + search row (26) + history + export bar (24)
+      // pinned under the rule list.
+      return Math.max(60, panelH - 16 - 26 - this.searchHistoryHeight - 28);
+   }
+
+   /** Rounded pill button (mockup-C style, neutral acrylic + blue hover). */
+   private FlowLayout pillButton(String labelKey, int labelBudget, Sizing width, Runnable action) {
+      FlowLayout btn = UIContainers.horizontalFlow(width, Sizing.fixed(22));
+      btn.verticalAlignment(VerticalAlignment.CENTER);
+      btn.horizontalAlignment(HorizontalAlignment.CENTER);
+      btn.padding(Insets.horizontal(8));
+      btn.carpetGUI$cursorStyle(CursorStyle.HAND);
+      btn.surface(Surface.acrylic(UITheme.BG_HOVER, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 11, false));
+      LabelComponent label = UIComponents.label(Component.literal(
+            this.truncated(Component.translatable(labelKey).getString(), labelBudget)));
+      label.maxWidth(labelBudget);
+      label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
+      btn.child(label);
+      btn.carpetGUI$tooltip(Component.translatable(labelKey));
+      btn.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> btn.surface(
+            Surface.acrylic(UITheme.BG_SELECTED, UITheme.BORDER_ACCENT, UITheme.BORDER_HIGHLIGHT, 11, true)));
+      btn.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> btn.surface(
+            Surface.acrylic(UITheme.BG_HOVER, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 11, false)));
+      btn.carpetGUI$mouseDown().subscribe((MouseDown)(ev, b) -> {
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+         action.run();
+         return true;
+      });
+      return btn;
    }
 
    protected FlowLayout buildMain(FlowLayout root) {
@@ -196,19 +223,21 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.lastAppliedWindowW = ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width));
       this.leftPanel = UIContainers.verticalFlow(
             this.narrowMode ? Sizing.fill(100) : Sizing.fixed(this.mainPanelWidth),
-            this.narrowMode ? Sizing.fixed(Math.max(120, this.contentHeight() - 117)) : Sizing.fill(100));
-      leftPanel.padding(Insets.of(5));
-      FlowLayout searchRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
+            this.narrowMode ? Sizing.fixed(Math.max(120, this.contentHeight() - 125)) : Sizing.fill(100));
+      leftPanel.padding(Insets.of(8));
+      leftPanel.gap(4);
+      leftPanel.surface(UITheme.panel());
+      FlowLayout searchRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(26));
       searchRow.verticalAlignment(VerticalAlignment.CENTER);
-      searchRow.padding(Insets.of(2, 2, 4, 4));
-      searchRow.surface(UITheme.inset());
+      searchRow.padding(Insets.of(3, 3, 8, 8));
+      searchRow.surface(Surface.acrylic(UITheme.BG_INSET, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 13, false));
       TextureComponent searchIcon = UIComponents.texture(Identifier.fromNamespaceAndPath("carpetguiplus", "ui/search.png"), 0, 0, 10, 11, 10, 11);
       searchIcon.sizing(Sizing.fixed(10), Sizing.fixed(11));
       searchIcon.carpetGUI$margins(Insets.of(0, 0, 2, 0));
       searchRow.child(searchIcon);
       // Fixed width reserving room for the icon + paddings, so the box always
       // fits its row at any window width (recomputed in applyPanelWidths).
-      this.searchBox = UIComponents.textBox(Sizing.fixed(Math.max(80, this.mainPanelWidth - 38)));
+      this.searchBox = UIComponents.textBox(Sizing.fixed(Math.max(80, this.mainPanelWidth - 52)));
       this.searchBox.setMaxLength(100);
       this.searchBox.onChanged().subscribe(this::onSearch);
       this.searchBox.carpetGUI$focusGained().subscribe((FocusGained)(source) -> this.onSearch(this.searchBox.getValue()));
@@ -228,25 +257,35 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.rulesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
       this.rulesListLayout.cullOutside(this.rulesScroll);
       leftPanel.child(this.rulesScroll);
+      // Export / open-folder live under the rule list, NOT at the bottom of
+      // the category column: there they overlapped the category rows
+      // (beta.5 screenshot) and squeezed the list they sat under.
+      FlowLayout exportBar = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
+      exportBar.gap(8);
+      exportBar.horizontalAlignment(HorizontalAlignment.CENTER);
+      int exportBtnBudget = Math.max(40, this.mainPanelWidth / 2 - 34);
+      exportBar.child(this.pillButton("gui.category.export", exportBtnBudget, Sizing.fill(48), this::exportModifiedRules));
+      exportBar.child(this.pillButton("gui.rulegroups.file", exportBtnBudget, Sizing.fill(48),
+            () -> ScreenUtils.openFolder(RuleGroupLoader.GROUPS_DIR)));
+      leftPanel.child(exportBar);
       // Category side panel: fixed breakpoint width (compact 150, regular
       // 170-260); in narrow mode it becomes the full-width strip on top.
       this.rightPanel = UIContainers.verticalFlow(
             this.narrowMode ? Sizing.fill(100) : Sizing.fixed(this.sidePanelWidth),
             this.narrowMode ? Sizing.content() : Sizing.fill(100));
-      rightPanel.padding(Insets.of(5));
+      rightPanel.padding(Insets.of(8));
+      rightPanel.gap(4);
+      rightPanel.surface(UITheme.panel());
       this.currentCategoryLabel = UIComponents.label(Component.literal(""));
       this.currentCategoryLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       this.currentCategoryLabel.carpetGUI$margins(Insets.of(2, 6, 4, 0));
       rightPanel.child(this.currentCategoryLabel);
-      this.translationHintLabel = UIComponents.label(Component.literal(""));
-      this.translationHintLabel.color(Color.ofArgb(UITheme.WARN_AMBER));
-      this.translationHintLabel.carpetGUI$margins(Insets.of(0, 6, 2, 0));
-      if (!this.narrowMode) {
-         rightPanel.child(this.translationHintLabel);
-      }
       this.categoriesListLayout = UIContainers.verticalFlow(Sizing.fill(98), Sizing.content());
+      this.categoriesListLayout.gap(4);
+      this.categoriesListLayout.padding(Insets.of(4));
       // Tab strip: functions / gameplay / managers (one page at a time instead of one long list).
       FlowLayout tabStrip = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+      tabStrip.gap(4);
       tabStrip.carpetGUI$margins(Insets.of(0, 4, 0, 0));
       this.tabFunctions = this.buildTabButton("gui.category.tab.functions", 0);
       this.tabGameplay = this.buildTabButton("gui.category.tab.gameplay", 1);
@@ -256,31 +295,19 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       tabStrip.child(this.tabManagers);
       rightPanel.child(tabStrip);
       this.categoriesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100),
-            this.narrowMode ? Sizing.fixed(44) : Sizing.fixed(Math.max(60, this.contentHeight() - 92)),
+            this.narrowMode ? Sizing.fixed(52) : Sizing.fixed(Math.max(60, this.contentHeight() - 94)),
             this.categoriesListLayout);
       this.categoriesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
       this.categoriesScroll.surface(UITheme.inset());
       this.categoriesScroll.scrollbarThiccness(10);
       rightPanel.child(this.categoriesScroll);
-      FlowLayout exportBar = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
-      exportBar.padding(Insets.of(4, 4, 2, 2));
-      int exportBtnBudget = Math.max(36, this.sideBudget() / 2 - 10);
-      FlowLayout exportBtn = ScreenUtils.btn(Component.literal(this.truncated(
-            Component.translatable("gui.category.export").getString(), exportBtnBudget)),
-            Sizing.fill(49), Sizing.content(), this::exportModifiedRules);
-      exportBtn.carpetGUI$tooltip(Component.translatable("gui.category.export"));
-      exportBar.child(exportBtn);
-      FlowLayout fileBtn = ScreenUtils.btn(Component.literal(this.truncated(
-            Component.translatable("gui.rulegroups.file").getString(), exportBtnBudget)),
-            Sizing.fill(49), Sizing.content(), () -> ScreenUtils.openFolder(RuleGroupLoader.GROUPS_DIR));
-      fileBtn.carpetGUI$tooltip(Component.translatable("gui.rulegroups.file"));
-      exportBar.child(fileBtn);
-      rightPanel.child(exportBar);
       // Narrow: single column, category strip folded on top of the rule list.
       // Otherwise: rule list + category side panel side by side.
       FlowLayout body = this.narrowMode
             ? UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(100))
             : UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(100));
+      body.gap(6);
+      body.padding(Insets.of(2));
       if (this.narrowMode) {
          body.child(rightPanel);
          body.child(leftPanel);
@@ -592,21 +619,21 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.computePanelWidths();
       this.narrowMode = wasNarrow;
       if (this.narrowMode) {
-         this.leftPanel.sizing(Sizing.fill(100), Sizing.fixed(Math.max(120, this.contentHeight() - 117)));
+         this.leftPanel.sizing(Sizing.fill(100), Sizing.fixed(Math.max(120, this.contentHeight() - 125)));
          this.rightPanel.sizing(Sizing.fill(100), Sizing.content());
       } else {
          this.leftPanel.sizing(Sizing.fixed(this.mainPanelWidth), Sizing.fill(100));
          this.rightPanel.sizing(Sizing.fixed(this.sidePanelWidth), Sizing.fill(100));
       }
       if (this.searchBox != null) {
-         this.searchBox.carpetGUI$horizontalSizing(Sizing.fixed(Math.max(80, this.mainPanelWidth - 38)));
+         this.searchBox.carpetGUI$horizontalSizing(Sizing.fixed(Math.max(80, this.mainPanelWidth - 52)));
       }
       this.rebuildSearchHistory();
       if (this.rulesScroll != null) {
          this.rulesScroll.sizing(Sizing.fill(100), Sizing.fixed(this.rulesScrollHeight()));
       }
       if (this.categoriesScroll != null && !this.narrowMode) {
-         this.categoriesScroll.sizing(Sizing.fill(100), Sizing.fixed(Math.max(60, this.contentHeight() - 92)));
+         this.categoriesScroll.sizing(Sizing.fill(100), Sizing.fixed(Math.max(60, this.contentHeight() - 94)));
       }
       this.updateFilterLabel(this.lastFilterQuery, this.lastFilterCount);
       this.ruleWidgets.values().forEach(RuleWidget::applyInputWidth);
@@ -754,47 +781,30 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.currentCategoryLabel.carpetGUI$tooltip(Component.literal(full));
    }
 
-   /**
-    * Counts rules whose localized name is still the raw rule id (i.e. no translation was found for
-    * the current language) and shows a hint with the list of offenders in the tooltip.
-    */
-   private void updateTranslationHint() {
-      if (this.translationHintLabel == null) {
-         return;
+   private static Surface categoryCard(boolean selected, boolean hover) {
+      if (selected) {
+         return Surface.acrylic(UITheme.BG_SELECTED, UITheme.BORDER_ACCENT, UITheme.BORDER_HIGHLIGHT, 7, true);
       }
+      return Surface.acrylic(hover ? UITheme.BG_HOVER : UITheme.BG_ROW,
+            UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 7, false);
+   }
 
-      List<String> missing = CarpetGUIClient.cachedCompleteRules.values().stream()
-              .filter((r) -> Objects.equals(r.localName, r.name) && r.name.length() > 3)
-              .map((r) -> r.manager + ":" + r.name)
-              .sorted()
-              .toList();
-
-      if (missing.isEmpty()) {
-         this.translationHintLabel.text(Component.literal(""));
-         this.translationHintLabel.carpetGUI$tooltip(java.util.List.<net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent>of());
-         return;
-      }
-
-      String hintText = Component.translatable("gui.translation.missing", missing.size()).getString();
-      this.translationHintLabel.text(Component.literal(this.truncated(hintText, this.sideBudget() - 16)));
-      this.translationHintLabel.maxWidth(Math.max(40, this.sideBudget() - 16));
-      MutableComponent tip = Component.translatable("gui.translation.missing.tip").append("\n");
-      int shown = 0;
-      for (String entry : missing) {
-         if (++shown > 40) {
-            tip.append(Component.literal("… +" + (missing.size() - 40)).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
-            break;
-         }
-         tip.append(Component.literal(entry + "\n").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
-      }
-      this.translationHintLabel.tooltip(tip);
+   private boolean isCategorySelected(String name) {
+      return Objects.equals(name, RulesEditScreen.DefaultCategory.ALL.getName())
+            ? activeFilters.isEmpty() : activeFilters.contains(name);
    }
 
    private void updateCategoryHighlights() {
       this.categoryRows.forEach((name, row) -> {
-         boolean selected = Objects.equals(name, RulesEditScreen.DefaultCategory.ALL.getName()) ? activeFilters.isEmpty() : activeFilters.contains(name);
-         row.surface(selected ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : UITheme.row());
+         boolean selected = this.isCategorySelected(name);
+         row.surface(categoryCard(selected, false));
          this.categoryMarks.get(name).text(Component.literal(selected ? "✔" : ""));
+         for (UIComponent child : row.children()) {
+            if (child instanceof LabelComponent label && child != this.categoryMarks.get(name)) {
+               label.color(Color.ofArgb(selected ? UITheme.TEXT_PRIMARY : UITheme.TEXT_SECONDARY));
+               label.shadow(selected);
+            }
+         }
       });
    }
 
@@ -815,7 +825,6 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       });
       this.categoryRows.clear();
       this.categoryMarks.clear();
-      this.updateTranslationHint();
       // Build the three tab pages; only the active one is displayed (crowded single list -> tabs).
       this.rowsFunctions.clear();
       this.rowsGameplay.clear();
@@ -887,7 +896,15 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       if (tab == null) {
          return;
       }
-      tab.surface(active ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : UITheme.row());
+      tab.surface(active
+            ? Surface.acrylic(UITheme.BG_SELECTED, UITheme.BORDER_ACCENT, UITheme.BORDER_HIGHLIGHT, 9, true)
+            : Surface.acrylic(UITheme.BG_ROW, UITheme.BORDER_SUBTLE, UITheme.BORDER_HIGHLIGHT, 9, false));
+      for (UIComponent child : tab.children()) {
+         if (child instanceof LabelComponent label) {
+            label.color(Color.ofArgb(active ? UITheme.TEXT_PRIMARY : UITheme.TEXT_MUTED));
+            label.shadow(active);
+         }
+      }
    }
 
    private void switchCategoryTab(int index) {
@@ -956,8 +973,8 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       int chipW = Math.max(56, Math.min(150,
             Minecraft.getInstance().font.width(displayName) + 30));
       FlowLayout row = UIContainers.horizontalFlow(
-            this.narrowMode ? Sizing.fixed(chipW) : Sizing.fill(100), Sizing.fixed(22));
-      row.padding(Insets.of(4, 4, 6, 6));
+            this.narrowMode ? Sizing.fixed(chipW) : Sizing.fill(100), Sizing.fixed(26));
+      row.padding(Insets.of(5, 5, 8, 8));
       row.verticalAlignment(VerticalAlignment.CENTER);
       row.carpetGUI$cursorStyle(CursorStyle.HAND);
       this.categoryRowWidths.put(row, chipW);
@@ -995,6 +1012,10 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
          Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
          return true;
       });
+      row.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> {
+         if (!this.isCategorySelected(filterKey)) row.surface(categoryCard(false, true));
+      });
+      row.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> this.updateCategoryHighlights());
       return row;
    }
 
@@ -1020,6 +1041,10 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
          Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
          return true;
       });
+      row.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> {
+         if (!this.isCategorySelected(name)) row.surface(categoryCard(false, true));
+      });
+      row.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> this.updateCategoryHighlights());
       return row;
    }
 
