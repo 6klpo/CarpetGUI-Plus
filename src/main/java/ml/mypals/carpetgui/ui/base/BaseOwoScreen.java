@@ -130,13 +130,13 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
    //? if >=1.21.6 {
    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float a) {
       if (this.minecraft != null && this.minecraft.level != null) {
-         this.renderBlurredBackground(graphics);
+         // beta.7: no vanilla blur (too strong); transparent acrylic only
       }
    }
    //?} elif >=1.20.5 {
    /^public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float a) {
       if (this.minecraft != null && this.minecraft.level != null) {
-         this.renderBlurredBackground(a);
+         // beta.7: no vanilla blur
       }
    }
    ^///?} else {
@@ -182,7 +182,7 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
    /*public void extractBackground(GuiGraphicsExtractor graphics) {
       // Acrylic backdrop blur only (see the <26.1 branch); no menu gradient.
       if (this.minecraft != null && this.minecraft.level != null) {
-         this.extractBlurredBackground(graphics);
+         // beta.7: no vanilla blur
       }
    }
 
@@ -199,7 +199,7 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
       // Vanilla allows one blur per frame; this background stratum is the
       // single place that requests it.
       if (this.minecraft != null && this.minecraft.level != null) {
-         this.extractBlurredBackground(graphics);
+         // beta.7: no vanilla blur
       }
    }
 

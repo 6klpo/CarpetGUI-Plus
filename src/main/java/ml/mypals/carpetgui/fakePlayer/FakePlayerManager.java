@@ -441,7 +441,7 @@ public class FakePlayerManager {
         }
         for (int i = 0; i < names.size(); i++) {
             String name = names.get(i);
-            scheduleDelayed(i * 50L, () -> kill(name));
+            scheduleDelayed(i * 100L, () -> kill(name));
         }
         return names.isEmpty()
                 ? new BatchResult("gui.bots.notice.batch_none_online", "")
@@ -485,8 +485,13 @@ public class FakePlayerManager {
                 updateFromPlayer(spot, requester);
                 records.put(botName, spot);
                 recordsChanged = true;
+            } else if (batch && !known.batch) {
+                // Summoned via batch: belongs to batch group, no leakage
+                // into the single list (beta.6 feedback).
+                known.batch = true;
+                recordsChanged = true;
             }
-            scheduleDelayed(queued * 100L, () -> spawn(requester, botName));
+            scheduleDelayed(queued * 250L, () -> spawn(requester, botName));
             queued++;
         }
         if (recordsChanged) {

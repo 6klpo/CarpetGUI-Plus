@@ -178,7 +178,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       int panelH = this.narrowMode ? this.contentHeight() - 125 : this.contentHeight();
       // Panel padding/gaps + search row (26) + history + export bar (24)
       // pinned under the rule list.
-      return Math.max(60, panelH - 16 - 26 - this.searchHistoryHeight - 28);
+      return Math.max(60, panelH - 16 - 26 - this.searchHistoryHeight - 4);
    }
 
    /** Rounded pill button (mockup-C style, neutral acrylic + blue hover). */
@@ -257,17 +257,6 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.rulesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
       this.rulesListLayout.cullOutside(this.rulesScroll);
       leftPanel.child(this.rulesScroll);
-      // Export / open-folder live under the rule list, NOT at the bottom of
-      // the category column: there they overlapped the category rows
-      // (beta.5 screenshot) and squeezed the list they sat under.
-      FlowLayout exportBar = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
-      exportBar.gap(8);
-      exportBar.horizontalAlignment(HorizontalAlignment.CENTER);
-      int exportBtnBudget = Math.max(40, this.mainPanelWidth / 2 - 34);
-      exportBar.child(this.pillButton("gui.category.export", exportBtnBudget, Sizing.fill(48), this::exportModifiedRules));
-      exportBar.child(this.pillButton("gui.rulegroups.file", exportBtnBudget, Sizing.fill(48),
-            () -> ScreenUtils.openFolder(RuleGroupLoader.GROUPS_DIR)));
-      leftPanel.child(exportBar);
       // Category side panel: fixed breakpoint width (compact 150, regular
       // 170-260); in narrow mode it becomes the full-width strip on top.
       this.rightPanel = UIContainers.verticalFlow(
@@ -295,7 +284,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       tabStrip.child(this.tabManagers);
       rightPanel.child(tabStrip);
       this.categoriesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100),
-            this.narrowMode ? Sizing.fixed(52) : Sizing.fixed(Math.max(60, this.contentHeight() - 94)),
+            this.narrowMode ? Sizing.fixed(52) : Sizing.fixed(Math.max(60, this.contentHeight() - 70)),
             this.categoriesListLayout);
       this.categoriesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
       this.categoriesScroll.surface(UITheme.inset());
@@ -633,7 +622,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
          this.rulesScroll.sizing(Sizing.fill(100), Sizing.fixed(this.rulesScrollHeight()));
       }
       if (this.categoriesScroll != null && !this.narrowMode) {
-         this.categoriesScroll.sizing(Sizing.fill(100), Sizing.fixed(Math.max(60, this.contentHeight() - 94)));
+         this.categoriesScroll.sizing(Sizing.fill(100), Sizing.fixed(Math.max(60, this.contentHeight() - 70)));
       }
       this.updateFilterLabel(this.lastFilterQuery, this.lastFilterCount);
       this.ruleWidgets.values().forEach(RuleWidget::applyInputWidth);

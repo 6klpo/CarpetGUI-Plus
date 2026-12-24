@@ -105,7 +105,7 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
 
    private int editorScrollHeight() {
       int panelH = this.narrowMode ? this.contentHeight() - 76 : this.contentHeight();
-      return Math.max(60, panelH - this.bottomBarHeight() - 6);
+      return Math.max(60, panelH - this.bottomBarHeight() - 34);
    }
 
    /** Re-applies breakpoint widths after the settings slider / a resize. */
@@ -579,7 +579,7 @@ public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
       }
       this.rightContent.clearChildren();
       if (groups.isEmpty()) {
-         this.rightContent.child(this.emptyStateCard(this.sideBudget() - 50, "gui.rulegroups.empty",
+         this.rightContent.child(this.emptyStateCard(this.sideBudget() - 50, "gui.rulegroups.no_commands",
                Component.translatable("gui.rulegroups.empty.hint2").getString()));
       }
       for (RuleGroup group : groups) {

@@ -31,16 +31,16 @@ public final class UITheme {
     // ── Backgrounds (all ARGB, neutral gray / alpha overlays) ────────────
     /** Full-screen veil behind the window. Deliberately translucent so the
      *  game (blurred on 1.20.5+) shows through the acrylic. */
-    public static final int BG_SCREEN = 0x552E2E2E;
+    public static final int BG_SCREEN = 0x262E2E2E;
     /** Main window / panel acrylic tint: #3C3C3C at 85%. */
-    public static final int BG_PANEL = 0xD93C3C3C;
+    public static final int BG_PANEL = 0x66383838;
     /** Floating flyout (dropdown): #444444 at 94% — floats over content,
      *  so it must stay readable without the screen veil under it. */
-    public static final int BG_FLYOUT = 0xF0444444;
+    public static final int BG_FLYOUT = 0xB33A3A3A;
     /** Modal dialog acrylic: same tier as flyout. */
-    public static final int BG_DIALOG = 0xF0444444;
+    public static final int BG_DIALOG = 0xB33A3A3A;
     /** A row inside a panel: white subtle fill, 10%. */
-    public static final int BG_ROW = 0x1AFFFFFF;
+    public static final int BG_ROW = 0x40282828;
     /** Hover state: white subtle fill, 20% — clearly above BG_ROW. */
     public static final int BG_HOVER = 0x33FFFFFF;
     /** Selected state: Windows blue at 40% over the panel, so the active
@@ -48,7 +48,7 @@ public final class UITheme {
     public static final int BG_SELECTED = 0x664CC2FF;
     /** Inset wells: search box, inputs, scroll areas. #2E2E2E at 55%:
      *  a step darker than the panel (recessed) without going near-black. */
-    public static final int BG_INSET = 0x8C2E2E2E;
+    public static final int BG_INSET = 0x59222222;
     /** Translucent scrim behind modal dialogs: black at 50%. */
     public static final int BG_SCRIM = 0x80000000;
 
