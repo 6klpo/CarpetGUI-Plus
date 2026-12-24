@@ -136,6 +136,26 @@ public class CarpetGUIServerPacketHandler {
                // toggle buttons calibrate against the real bot state.
                scheduleResync(server, player, manager, name);
             }
+            case FakePlayerActionPayload.ACTION_BATCH_SPAWN -> {
+               FakePlayerManager.BatchResult result = manager.batchSpawn(player, name);
+               sendFakePlayers(player, new FakePlayersSyncPayload(
+                       manager.listBots(), result.noticeKey(), result.noticeArg()));
+               // Staggered joins can take ~2s for a full batch.
+               scheduleResync(server, player, manager, "", 10, 30, 60);
+            }
+            case FakePlayerActionPayload.ACTION_SPAWN_ALL -> {
+               FakePlayerManager.BatchResult result = manager.spawnAll(player);
+               sendFakePlayers(player, new FakePlayersSyncPayload(
+                       manager.listBots(), result.noticeKey(), result.noticeArg()));
+               scheduleResync(server, player, manager, "", 10, 30, 60);
+            }
+            case FakePlayerActionPayload.ACTION_KILL_ALL -> {
+               manager.returnCursor(player);
+               FakePlayerManager.BatchResult result = manager.killAll();
+               sendFakePlayers(player, new FakePlayersSyncPayload(
+                       manager.listBots(), result.noticeKey(), result.noticeArg()));
+               scheduleResync(server, player, manager, "", 10, 30);
+            }
             case FakePlayerActionPayload.ACTION_RETURN_CURSOR -> {
                manager.returnCursor(player);
                if (!name.isEmpty()) {
@@ -157,7 +177,12 @@ public class CarpetGUIServerPacketHandler {
     */
    private static void scheduleResync(MinecraftServer server, ServerPlayer player,
                                       FakePlayerManager manager, String name) {
-      for (int delay : new int[]{3, 10}) {
+      scheduleResync(server, player, manager, name, 3, 10);
+   }
+
+   private static void scheduleResync(MinecraftServer server, ServerPlayer player,
+                                      FakePlayerManager manager, String name, int... delays) {
+      for (int delay : delays) {
          try {
             java.util.concurrent.CompletableFuture.delayedExecutor(delay * 50L,
                     java.util.concurrent.TimeUnit.MILLISECONDS).execute(() -> server.execute(() -> {

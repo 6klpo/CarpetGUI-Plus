@@ -40,6 +40,12 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_BOT_COMMAND = 9;
     /** Screen closed / switched away: give the cursor stack back. */
     public static final int ACTION_RETURN_CURSOR = 10;
+    // Batch summon: name carries the spec (bot*5 / bot1,bot2 / bot1-5).
+    public static final int ACTION_BATCH_SPAWN = 11;
+    // Summon every recorded offline bot (name ignored).
+    public static final int ACTION_SPAWN_ALL = 12;
+    // Recall every online recorded bot (name ignored).
+    public static final int ACTION_KILL_ALL = 13;
 
     public static final Type<FakePlayerActionPayload> ID = new Type<>(PacketIDs.FAKE_PLAYER_ACTION_ID);
     public static final StreamCodec<FriendlyByteBuf, FakePlayerActionPayload> CODEC
@@ -104,6 +110,12 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_BOT_COMMAND = 9;
     // Screen closed / switched away: give the cursor stack back.
     public static final int ACTION_RETURN_CURSOR = 10;
+    // Batch summon: name carries the spec (bot*5 / bot1,bot2 / bot1-5).
+    public static final int ACTION_BATCH_SPAWN = 11;
+    // Summon every recorded offline bot (name ignored).
+    public static final int ACTION_SPAWN_ALL = 12;
+    // Recall every online recorded bot (name ignored).
+    public static final int ACTION_KILL_ALL = 13;
 
     public static final PacketType<FakePlayerActionPayload> ID = PacketType.create(
             PacketIDs.FAKE_PLAYER_ACTION_ID,
@@ -165,6 +177,12 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_BOT_COMMAND = 9;
     // Screen closed / switched away: give the cursor stack back.
     public static final int ACTION_RETURN_CURSOR = 10;
+    // Batch summon: name carries the spec (bot*5 / bot1,bot2 / bot1-5).
+    public static final int ACTION_BATCH_SPAWN = 11;
+    // Summon every recorded offline bot (name ignored).
+    public static final int ACTION_SPAWN_ALL = 12;
+    // Recall every online recorded bot (name ignored).
+    public static final int ACTION_KILL_ALL = 13;
 
     public static final Identifier ID = PacketIDs.FAKE_PLAYER_ACTION_ID;
 

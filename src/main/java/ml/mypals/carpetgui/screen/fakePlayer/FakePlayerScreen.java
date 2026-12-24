@@ -488,10 +488,12 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         int refreshW = Minecraft.getInstance().font.width(refreshLabel.getString()) + 8;
         int nameW = panelInner - spawnW - refreshW - 6;
         boolean twoRows = nameW < 64;
-        this.spawnControlsHeight = twoRows ? 34 : 16;
+        // +18 for the batch row (spawn all / kill all) below.
+        this.spawnControlsHeight = (twoRows ? 34 : 16) + 18;
 
         this.nameBox = UIComponents.textBox(Sizing.fixed(twoRows ? Math.max(40, panelInner) : nameW));
-        this.nameBox.setMaxLength(16);
+        // Long enough for a batch spec (bot*5 / bot1,bot2,...), not just one name.
+        this.nameBox.setMaxLength(128);
         this.nameBox.setSuggestion(Component.translatable("gui.bots.name_hint").getString());
         this.nameBox.carpetGUI$focusGained().subscribe((FocusGained) (s) -> this.nameBox.setSuggestion(""));
 
@@ -518,6 +520,15 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             buttonRow.child(fixedBtn(refreshLabel, buttonW, 14, UITheme.TEXT_PRIMARY, this::requestSync));
             box.child(buttonRow);
         }
+        int batchW = Math.max(30, (panelInner - 3) / 2);
+        FlowLayout batchRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+        batchRow.gap(3);
+        batchRow.verticalAlignment(VerticalAlignment.CENTER);
+        batchRow.child(fixedBtn(Component.translatable("gui.bots.spawn_all"),
+                batchW, 14, UITheme.TEXT_PRIMARY, this::spawnAll));
+        batchRow.child(fixedBtn(Component.translatable("gui.bots.kill_all"),
+                batchW, 14, UITheme.DANGER, this::killAll));
+        box.child(batchRow);
         return box;
     }
 
@@ -1249,7 +1260,38 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         if (name.isEmpty()) {
             return;
         }
+        // Batch spec (bot*5, bot1,bot2, bot1-5): the server parses and
+        // validates every name; the list sync + polling show the result.
+        if (name.matches(".*[,;\\s*].*") || name.matches("[A-Za-z_][A-Za-z0-9_]*[0-9]+-[0-9]+")) {
+            sendAction(name, FakePlayerActionPayload.ACTION_BATCH_SPAWN, 0, false);
+            scheduleRefresh();
+            return;
+        }
         doSpawn(name);
+    }
+
+    private void spawnAll() {
+        for (FakePlayersSyncPayload.BotInfo bot : this.bots) {
+            if (!bot.online()) {
+                this.pendingKill.remove(bot.name());
+                this.pendingSpawn.put(bot.name(), this.tickCounter + 160);
+            }
+        }
+        rebuildList();
+        sendGlobalAction(FakePlayerActionPayload.ACTION_SPAWN_ALL);
+        scheduleRefresh();
+    }
+
+    private void killAll() {
+        for (FakePlayersSyncPayload.BotInfo bot : this.bots) {
+            if (bot.online()) {
+                this.pendingSpawn.remove(bot.name());
+                this.pendingKill.put(bot.name(), this.tickCounter + 160);
+            }
+        }
+        rebuildList();
+        sendGlobalAction(FakePlayerActionPayload.ACTION_KILL_ALL);
+        scheduleRefresh();
     }
 
     private void scheduleRefresh() {
@@ -1282,5 +1324,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             return;
         }
         CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload(name, action, slot, half));
+    }
+
+    /** Whole-list actions (spawn all / kill all) carry no bot name. */
+    private void sendGlobalAction(int action) {
+        if (Minecraft.getInstance().getConnection() == null) {
+            return;
+        }
+        CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload("", action, 0, false));
     }
 }

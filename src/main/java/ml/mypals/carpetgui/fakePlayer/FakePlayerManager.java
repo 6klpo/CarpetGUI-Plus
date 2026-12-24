@@ -342,6 +342,198 @@ public class FakePlayerManager {
         return "gui.bots.notice.not_found";
     }
 
+    // ------------------------------------------------------------ batch ops
+
+    /** Hard cap for one batch summon / summon-all, to bound join lag. */
+    public static final int MAX_BATCH = 20;
+
+    /** Notice key + argument for a batch operation. */
+    public record BatchResult(String noticeKey, String noticeArg) {
+    }
+
+    /**
+     * Batch summon from a client spec: comma/space separated names, a
+     * prefix with count (bot*5 = bot1..bot5) or a numeric range
+     * (bot1-5). Every name is validated server-side: duplicates and
+     * already-online bots are skipped, invalid names and names belonging
+     * to currently online real players are rejected, and at most
+     * {@link #MAX_BATCH} bots are queued. New names are recorded at the
+     * requesting player's position; known names respawn at their recorded
+     * spot (same rule as single spawn). Spawns are staggered ~2 ticks
+     * apart so twenty joins do not land in one tick.
+     */
+    public BatchResult batchSpawn(ServerPlayer requester, String spec) {
+        List<String> names = new ArrayList<>();
+        int rejected = parseBatchSpec(spec, names);
+        if (names.isEmpty()) {
+            return new BatchResult("gui.bots.notice.batch_invalid", "");
+        }
+        return queueSpawns(requester, names, rejected);
+    }
+
+    /** Summon every recorded offline bot (capped, staggered). */
+    public BatchResult spawnAll(ServerPlayer requester) {
+        scanOnlineBots();
+        List<String> names = new ArrayList<>();
+        for (FakePlayerRecord record : records.values()) {
+            names.add(record.name);
+        }
+        if (names.isEmpty()) {
+            return new BatchResult("gui.bots.notice.batch_none", "");
+        }
+        return queueSpawns(requester, names, 0);
+    }
+
+    /** Recall every online recorded bot (staggered ~1 tick apart). */
+    public BatchResult killAll() {
+        Set<String> online = scanOnlineBots();
+        List<String> names = new ArrayList<>();
+        for (FakePlayerRecord record : records.values()) {
+            if (online.contains(record.name)) {
+                names.add(record.name);
+            }
+        }
+        for (int i = 0; i < names.size(); i++) {
+            String name = names.get(i);
+            scheduleDelayed(i * 50L, () -> kill(name));
+        }
+        return names.isEmpty()
+                ? new BatchResult("gui.bots.notice.batch_none_online", "")
+                : new BatchResult("gui.bots.notice.batch_killed", String.valueOf(names.size()));
+    }
+
+    /**
+     * Shared queueing for batchSpawn/spawnAll: classify each name, record
+     * brand-new ones at the requester's spot, stagger the actual spawns.
+     * The notice argument is "queued/skipped/rejected".
+     */
+    private BatchResult queueSpawns(ServerPlayer requester, List<String> names, int rejected) {
+        int queued = 0;
+        int skipped = 0;
+        boolean recordsChanged = false;
+        for (String name : names) {
+            if (queued >= MAX_BATCH) {
+                rejected++;
+                continue;
+            }
+            ServerPlayer existing = findOnline(name);
+            if (existing != null) {
+                // Online bot = nothing to do; online real player = the
+                // name must never be taken over by a bot.
+                if (isFakePlayer(existing)) {
+                    skipped++;
+                } else {
+                    rejected++;
+                }
+                continue;
+            }
+            if (!records.containsKey(name)) {
+                FakePlayerRecord spot = new FakePlayerRecord(name);
+                updateFromPlayer(spot, requester);
+                records.put(name, spot);
+                recordsChanged = true;
+            }
+            String botName = name;
+            scheduleDelayed(queued * 100L, () -> spawn(requester, botName));
+            queued++;
+        }
+        if (recordsChanged) {
+            save();
+        }
+        return new BatchResult("gui.bots.notice.batch_spawned",
+                queued + "/" + skipped + "/" + rejected);
+    }
+
+    /**
+     * Parse a batch spec into deduplicated valid names (case-insensitive,
+     * first spelling wins). Returns the number of rejected entries:
+     * invalid names, overlong expansions and unparseable tokens. The
+     * expansion itself is bounded so a hostile spec cannot allocate
+     * unbounded lists; queueSpawns applies the real cap.
+     */
+    private static int parseBatchSpec(String spec, List<String> out) {
+        if (spec == null || spec.isBlank()) {
+            return 0;
+        }
+        int rejected = 0;
+        Set<String> seen = new HashSet<>();
+        for (String token : spec.trim().split("[,;\\s]+")) {
+            if (token.isEmpty()) {
+                continue;
+            }
+            List<String> expanded = expandBatchToken(token);
+            if (expanded == null) {
+                rejected++;
+                continue;
+            }
+            for (String name : expanded) {
+                if (!isValidName(name)) {
+                    rejected++;
+                } else if (seen.add(name.toLowerCase(Locale.ROOT))) {
+                    if (out.size() < MAX_BATCH * 4) {
+                        out.add(name);
+                    } else {
+                        rejected++;
+                    }
+                }
+            }
+        }
+        return rejected;
+    }
+
+    /** One token -> names, or null when the token does not parse. */
+    private static List<String> expandBatchToken(String token) {
+        java.util.regex.Matcher count = java.util.regex.Pattern
+                .compile("^([A-Za-z0-9_]{1,14})[*xX]([0-9]{1,3})$").matcher(token);
+        if (count.matches()) {
+            int total = Integer.parseInt(count.group(2));
+            if (total < 1 || total > MAX_BATCH * 4) {
+                return null;
+            }
+            List<String> names = new ArrayList<>(total);
+            for (int i = 1; i <= total; i++) {
+                names.add(count.group(1) + i);
+            }
+            return names;
+        }
+        java.util.regex.Matcher range = java.util.regex.Pattern
+                .compile("^([A-Za-z_][A-Za-z0-9_]*?)([0-9]{1,3})-([0-9]{1,3})$").matcher(token);
+        if (range.matches()) {
+            int from = Integer.parseInt(range.group(2));
+            int to = Integer.parseInt(range.group(3));
+            if (to < from || to - from + 1 > MAX_BATCH * 4) {
+                return null;
+            }
+            List<String> names = new ArrayList<>(to - from + 1);
+            for (int i = from; i <= to; i++) {
+                names.add(range.group(1) + i);
+            }
+            return names;
+        }
+        return List.of(token);
+    }
+
+    /** Run on the server thread after a delay; used to stagger joins/leaves. */
+    private void scheduleDelayed(long delayMillis, Runnable task) {
+        if (delayMillis <= 0) {
+            task.run();
+            return;
+        }
+        try {
+            java.util.concurrent.CompletableFuture.delayedExecutor(delayMillis,
+                    java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .execute(() -> server.execute(() -> {
+                        try {
+                            task.run();
+                        } catch (Exception e) {
+                            CarpetGUI.LOGGER.error("[FakePlayers] Delayed batch step failed", e);
+                        }
+                    }));
+        } catch (Exception ignored) {
+            // Server shutting down; the queued step simply never runs.
+        }
+    }
+
     private void execute(String command) {
         try {
             server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command);
