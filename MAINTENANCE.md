@@ -2,7 +2,7 @@
 
 > 交接目标：新维护者按本文档可完成日常巡检、版本适配与发版。
 > 配套看板：[PROJECT.md](PROJECT.md)。
-> 当前版本：CarpetGUI Plus v0.1.24（mod id: `carpetguiplus`，署名 Like）；当前发布构建为 Minecraft 1.20.1 与 1.21.10。
+> 当前版本：CarpetGUI Plus 0.1.25-beta.9 测试版（mod id: `carpetguiplus`，署名 Like）；上一正式版 v0.1.24，0.1.25 尚未正式发布。beta 由 GitHub Actions 构建（JDK 25，节点 1.20.1/1.21.1/1.21.10，artifact 取 jar）。客户端与服务端须装同一版本（自定义网络协议）。
 
 ## 1. 工具链（精确版本，升级前先记录旧值）
 
@@ -19,11 +19,11 @@
 
 ## 2. 当前启用构建矩阵
 
-`settings.gradle.kts` 中 Stonecutter 当前注册三版（1.20.1 / 1.21.1 / 1.21.10，`vcsVersion = "1.21.1"`；其余版本配置保留在 versions/）。当前 v0.1.24 发布构建只取其中两版：
+`settings.gradle.kts` 中 Stonecutter 当前注册三版（1.20.1 / 1.21.1 / 1.21.10，`vcsVersion = "1.21.1"`；其余版本配置保留在 versions/）。beta.9 三节点全构建（上一正式版 v0.1.24 只发了 1.20.1 与 1.21.10）：
 
-- **1.20.1**（发布构建；mc >=1.20 <=1.20.2，fabric-api 0.92.7+1.20.1，carpet 1.20-1.4.112）
-- **1.21.10**（发布构建；mc >=1.21.9 <=1.21.10，fabric-api 0.134.0+1.21.9，carpet 1.21.9-1.4.185+v250930）
-- **1.21.1**（注册节点，未纳入 v0.1.24 发布构建；mc >=1.21 <=1.21.3，fabric-api 0.116.9+1.21.1，carpet 1.21-1.4.147）
+- **1.20.1**（mc >=1.20 <=1.20.2，fabric-api 0.92.7+1.20.1，carpet 1.20-1.4.112）
+- **1.21.10**（mc >=1.21.9 <=1.21.10，fabric-api 0.134.0+1.21.9，carpet 1.21.9-1.4.185+v250930）
+- **1.21.1**（mc >=1.21 <=1.21.3，fabric-api 0.116.9+1.21.1，carpet 1.21-1.4.147）
 
 其余 15 个版本的 `versions/<mc>/gradle.properties` 全部保留未删。
 恢复方法见第 5 节。
@@ -39,7 +39,7 @@
 | 26.x | 26.1~26.2 / 26.3~26.4 |
 | 1.16.5~1.19.4 | 旧版按现状保留 |
 
-红线：每段必须逐小版本真机验证（至少段首+段尾，跑冒烟清单）后，才能扩大 `mc_dep` 声明范围；禁止只改声明不验证就发布。当前 1.20.1 包与 1.21.10 包已是分段形态；1.21.11 待验证后并入 1.21.9~1.21.11 段。
+红线：每段必须逐小版本真机验证（至少段首+段尾，跑冒烟清单）后，才能扩大 `mc_dep` 声明范围；禁止只改声明不验证就发布。1.20.1 包与 1.21.10 包已是分段形态；1.21.11 待验证后并入 1.21.9~1.21.11 段。beta.9 不扩大声明。
 
 ## 3. 依赖版本对应表（18 个构建节点，来自 versions/*/gradle.properties）
 
@@ -68,14 +68,16 @@
 
 ## 4. 日常构建
 
-使用项目外部准备好的 JDK 25 与 Gradle 9.8.2，在仓库根目录构建当前发布目标：
+主路线 GitHub Actions（`.github/workflows/build.yml`）：推 `main` 或手动触发，JDK 25（temurin）+ Gradle 9.8.2，构建三节点，产物上传为 artifact `CarpetGUI-Plus-jars`：
 
 ```text
-:1.21.10:build :1.20.1:build
+gradle :1.20.1:build :1.21.1:build :1.21.10:build --stacktrace
 ```
 
-- 产物：`versions/<mc>/build/libs/carpetguiplus-<版本>+<mc>.jar`（`-sources.jar` 是源码包）
-- 发布物 = 不带 `-sources`/`-dev` 后缀的 jar
+本地备选：项目外部准备好的 JDK 25 与 Gradle 9.8.2，在仓库根目录跑同一组目标。
+
+- 产物：`versions/<mc>/build/libs/carpetguiplus-<版本>+<mc>.jar`（`-sources.jar` 是源码包）；Actions artifact 路径 `versions/*/build/libs/*.jar`
+- 发布物 = 不带 `-sources`/`-dev` 后缀的 jar；beta 只取 artifact，不发 Release
 - **首次构建/加新版本会慢**：Loom 要本地重映射 Minecraft/Fabric/Carpet 源码（CPU 密集，不走镜像）。之后有缓存，单版本 ~1–2 分钟。
 - Maven 镜像已配（阿里云 public/gradle-plugin），官方仓库兜底。
 
@@ -99,16 +101,18 @@
 
 ## 6. 发版流程
 
-1. `gradle.properties` 改 `mod.version`
-2. 双版本 `build`，确认 `BUILD SUCCESSFUL`
+命名：测试版 `0.1.25-beta.N` 与正式版分开；未真机验证完不得升正式版、不得发 Release、不得宣称正式发布。上一正式版 v0.1.24。
+
+1. `gradle.properties` 改 `mod.version`（beta 递增 N；验完才改正式号）
+2. 推 `main` 触发 GitHub Actions（或本地同目标构建），确认三节点 `BUILD SUCCESSFUL`，从 artifact 取 jar
 3. `unzip -tq` 校验 jar 完整性
-4. 复制到维护者约定的发布目录，文件名保留 `CarpetGUI-Plus-<版本>+<mc>.jar` 形式
-5. 更新 PROJECT.md 看板与 CHANGELOG
-6. 游戏内冒烟：F9 打开界面 → 搜索 → 改规则（看到 ✓ 回执）→ 分类筛选 → 导出修改 → 规则建组页执行
+4. beta：只发 artifact jar 给测试者，注明客户端与服务端须同版本；正式版：复制到维护者约定的发布目录（文件名 `CarpetGUI-Plus-<版本>+<mc>.jar`）并发 Release
+5. 更新 PROJECT.md 看板与 CHANGELOG（及 README/本文档版本口径）
+6. 游戏内冒烟（PROJECT.md 清单）：F9 界面/搜索历史 → 改规则与记录回退 → 假人单个/批量/备注/动作/背包 → 导出与规则组
 
 ## 7. 周期巡检（B1，进入运营期后执行）
 
-- **每周**：双版本构建冒烟（确认工具链没坏）
+- **每周**：GitHub Actions 三节点构建冒烟（确认工具链没坏）
 - **每月**：复盘已知问题清单（PROJECT.md），关闭已验证修复项
 - **每季**：依赖评估——查 Fabric API / Carpet 新版本，MC 新版本是否需要适配；评估是否升级 Loom/Gradle
 - 指标：构建可用性、已知问题关闭率、依赖更新及时率
@@ -117,12 +121,14 @@
 
 | 需求 | 文件 |
 |---|---|
-| 规则页（搜索/筛选/导出） | `screen/rulesEditScreen/RulesEditScreen.java`、`RuleWidget.java` |
+| 规则页（搜索/搜索历史/筛选/导出） | `screen/rulesEditScreen/RulesEditScreen.java`、`RuleWidget.java` |
 | 规则组页 | `screen/ruleGroup/RuleGroupScreen.java`、`RuleGroupLoader.java`、`RuleCommand.java` |
-| 规则栈/预设 | `ruleStack/`、`screen/ruleStack/` |
-| 设置与持久化 | `settings/CarpetGUIConfigManager.java`（收藏/最近规则/UI 配置） |
-| 客户端-服务端同步 | `network/`（PacketIDs 注意命名空间是 `carpetguiplus`） |
-| UI 框架（自研 owo 风格） | `ui/`（FlowLayout.replaceChildren 等容器能力在这层） |
+| 规则栈/预设/只追加历史 | `ruleStack/`（含 `RuleHistoryEntry.java`）、`screen/ruleStack/` |
+| 假人（单个/批量小组/备注/动作/背包） | `fakePlayer/`（上限：20/组、20 组）、`screen/fakePlayer/FakePlayerScreen.java` |
+| 持久化 | `settings/CarpetGUIConfigManager.java`（收藏/最近规则/搜索历史；无设置面板/全屏，固定小窗） |
+| 默认一次（中文/commandPlayer）与内置中文 | `CarpetGUI.java`（marker 文件防重复强改；机器翻译已移除） |
+| 客户端-服务端同步 | `network/`（PacketIDs 命名空间 `carpetguiplus`；改协议须客户端与服务端同版本） |
+| UI 框架与主题 | `ui/`（Acrylic 约 80% 透明无边框、细淡滚动条在 `ui/theme/UITheme.java`、`ui/container/ScrollContainer.java`） |
 | 多版本差异 | 源码内 `//? if <x.y {` 条件注释 + stonecutter.gradle.kts replacements |
 | 文案 | `resources/assets/carpetguiplus/lang/{zh_cn,en_us}.json` |
 
@@ -132,3 +138,6 @@
 - `MOD_ID = "carpetguiplus"`（CarpetGUI.java）与 fabric.mod.json 的 id 必须一致
 - Stonecutter 条件注释 `//?` 是构建期处理的，别在生成目录 `versions/*/build/` 里直接改代码——改 `src/main`
 - 26.x 分支的 API 用 `/*...*/` 注释体包旧代码，格式别破坏（stonecutter 靠它切分支）
+- beta 与正式版分开命名；未真机验证完不升正式版、不发 Release
+- 客户端与服务端同版本；改网络协议/payload 时两端一起改、一起升版
+- 语言与 `commandPlayer` 只默认一次，勿改成每次启动强改；机器翻译已移除，勿加回（只用内置中文）

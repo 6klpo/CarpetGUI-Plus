@@ -1,20 +1,21 @@
 # CarpetGUI Plus
 
-CarpetGUI Plus 是基于 CarpetGUI 2.1.0 二次开发的 [Fabric Carpet](https://github.com/gnembon/fabric-carpet) 规则管理 GUI，署名 Like。当前版本为 **v0.1.24**，mod id 为 `carpetguiplus`，可与原版 CarpetGUI 共存。
+CarpetGUI Plus 是基于 CarpetGUI 2.1.0 二次开发的 [Fabric Carpet](https://github.com/gnembon/fabric-carpet) 规则管理 GUI，署名 Like。当前为测试版 **0.1.25-beta.9**（尚未发布正式版 0.1.25），上一正式版为 **v0.1.24**；mod id 为 `carpetguiplus`，可与原版 CarpetGUI 共存。测试版与正式版分开命名：未真机验证完的版本只标 `0.1.25-beta.N`，验完才升正式版并发 Release。
 
-当前发布构建为 Minecraft **1.20.1** 与 **1.21.10** 两个 jar。工程中还保留了 1.16.5–26.4 等多个版本的配置，`settings.gradle.kts` 当前注册 1.20.1、1.21.1、1.21.10 三个 Stonecutter 节点；未列入当前发布构建的版本不代表已完成真机验证。
+beta.9 由 GitHub Actions 构建（JDK 25，Stonecutter 节点 1.20.1 / 1.21.1 / 1.21.10，产物在 workflow 的 artifact 中），不是正式 Release。工程中还保留了 1.16.5–26.4 等多个版本的配置；未列入当前构建节点的版本不代表已完成真机验证。客户端与服务端须装同一版本（假人等功能走自定义网络协议，版本不一致可能无法同步）。
 
-CarpetGUI Plus is an enhanced GUI for managing [Fabric Carpet](https://github.com/gnembon/fabric-carpet) rules, forked from CarpetGUI 2.1.0 by Like. Current version: **v0.1.24** (mod id `carpetguiplus`, can coexist with the original CarpetGUI). Current release builds target Minecraft **1.20.1** and **1.21.10**, with Chinese translations, auto machine-translation fallback, rule/history export, selective rollback, and search history.
+CarpetGUI Plus is an enhanced GUI for managing [Fabric Carpet](https://github.com/gnembon/fabric-carpet) rules, forked from CarpetGUI 2.1.0 by Like. Current build: **0.1.25-beta.9** (test build; last formal release **v0.1.24**, no formal 0.1.25 yet; mod id `carpetguiplus`, can coexist with the original CarpetGUI). Beta jars come from GitHub Actions artifacts (JDK 25; nodes 1.20.1 / 1.21.1 / 1.21.10). Client and server must run the same version.
 
 ## 特性 (Features)
 
-- **可视化配置**：浏览、搜索和调整 Carpet 规则，支持分类页签、快速切换和自定义输入。
-- **中文翻译兜底**：内置中文翻译包，并提供机翻级联补全缺失翻译。
+- **可视化配置**：浏览、搜索和调整 Carpet 规则，支持分类页签、快速切换和自定义输入；带搜索历史（记住最近搜索词、点选回填、可清空）。
+- **假人管理**：单个假人与批量小组分开管理（每组最多 20 个、最多 20 组），按存档记录、上下线；单个与小组都可加备注。批量召唤弹窗只填数量，名字自动按序生成（如已有 bot1–bot3 则续 bot4、bot5…，不填空缺）。含攻击/使用（一次与持续）、蹲下、跳跃、丢弃、交换主副手、停止全部等动作按钮，以及原版式背包操作（左/右键取放、拖拽分配、Shift 点击与 Shift 滑动批量转移）。
+- **中文（内置）**：只用内置中文翻译，机器翻译已移除；Carpet 语言与 `commandPlayer` 规则仅在首次运行时默认一次（中文 / 开启），之后尊重手动设置，不再强改。
 - **最近修改与修改反馈**：记录最近修改的规则，并在界面和动作栏给出修改提示。
-- **规则导出与历史导出**：把已修改规则导出为规则组文件，也可把规则栈历史导出为可重放的命令清单。
-- **勾选式批量回退**：在规则记录中勾选多项后批量回退。
+- **规则导出与历史导出**：把已修改规则导出为规则组文件，也可把规则记录导出为可重放的命令清单。
+- **完整规则记录**：只追加（append-only）的历史，旧记录不删除；可点选/勾选目标回退，回退本身也追加为新记录。
 - **规则集管理 (Rule Stack & Prefab)**：保存、应用和管理多组规则预设，方便在不同场景下快速切换。
-- **半透明主题与自适应布局**：提供半透明界面主题，并持续优化不同窗口尺寸下的布局表现。
+- **Acrylic 毛玻璃界面**：Windows 风格亚克力，面板约 80% 透明、无可见边框（靠填充对比分隔），细而淡的滚动条；固定小窗，无设置齿轮、无全屏切换；自适应宽度。
 
 ## 依赖 (Dependencies)
 
