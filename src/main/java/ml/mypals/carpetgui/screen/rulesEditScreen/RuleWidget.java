@@ -1,0 +1,440 @@
+package ml.mypals.carpetgui.screen.rulesEditScreen;
+
+import ml.mypals.carpetgui.ui.theme.UITheme;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+import ml.mypals.carpetgui.CarpetGUIClient;
+import ml.mypals.carpetgui.network.RuleData;
+import ml.mypals.carpetgui.screen.ScreenUtils;
+import ml.mypals.carpetgui.settings.CarpetGUIConfigManager;
+import ml.mypals.carpetgui.ui.component.DropdownComponent;
+import ml.mypals.carpetgui.ui.component.LabelComponent;
+import ml.mypals.carpetgui.ui.component.TextBoxComponent;
+import ml.mypals.carpetgui.ui.component.UIComponents;
+import ml.mypals.carpetgui.ui.container.FlowLayout;
+import ml.mypals.carpetgui.ui.container.ScrollContainer;
+import ml.mypals.carpetgui.ui.container.UIContainers;
+import ml.mypals.carpetgui.ui.core.Color;
+import ml.mypals.carpetgui.ui.core.Positioning;
+import ml.mypals.carpetgui.ui.event.UIEvents.*;
+import ml.mypals.carpetgui.ui.core.CursorStyle;
+import ml.mypals.carpetgui.ui.core.HorizontalAlignment;
+import ml.mypals.carpetgui.ui.core.Insets;
+import ml.mypals.carpetgui.ui.core.Sizing;
+import ml.mypals.carpetgui.ui.core.Surface;
+import ml.mypals.carpetgui.ui.core.VerticalAlignment;
+import ml.mypals.carpetgui.ui.event.UIEvents.*;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.sounds.SoundEvents;
+
+public class RuleWidget {
+   private static final int NARROW_INPUT_WIDTH = 70;
+   private static final int INPUT_TEXT_PADDING = 12;
+   private final RuleData ruleData;
+   private final RulesEditScreen screen;
+   private final String orgName;
+   private final boolean isTrueFalseRule;
+   /** Currently expanded preset dropdown (screen-wide, only one open at a time). */
+   private static DropdownComponent activeDropdown;
+   /** Full-screen transparent pad under the open dropdown: any click on it closes. */
+   private static FlowLayout activeScrim;
+   private final String catsText;
+   private String query;
+   private boolean isGamerule;
+   private boolean isLocked;
+   private boolean isFavorited;
+   private boolean currentBoolValue;
+   private FlowLayout row;
+   private LabelComponent nameLabel;
+   private LabelComponent catsLabel;
+   private FlowLayout wideInputWrapper;
+   
+   public RuleWidget(RuleData ruleData, RulesEditScreen screen) {
+      this.query = "";
+      this.ruleData = ruleData;
+      this.screen = screen;
+      this.orgName = ruleData.name;
+      this.isGamerule = ruleData.isGamerule;
+      this.isTrueFalseRule = ruleData.suggestions.size() == 2 && ((Set)ruleData.suggestions.stream().map(String::toLowerCase).collect(Collectors.toSet())).equals(Set.of("true", "false"));
+      StringBuilder cats = new StringBuilder();
+
+      for(String c : ruleData.categories.stream().map(Map.Entry::getValue).toList()) {
+         cats.append(c).append(" | ");
+      }
+
+      if (cats.length() > 3) {
+         cats.setLength(cats.length() - 3);
+      }
+
+      this.catsText = cats.toString();
+   }
+
+   public RuleData getRuleData() {
+      return this.ruleData;
+   }
+
+   // The row is built once and reused across searches/category switches.
+   public FlowLayout getRow() {
+      if (this.row == null) {
+         this.row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(25));
+         this.row.surface(UITheme.panel().and(Surface.outline(301989887)));
+         this.row.padding(Insets.of(2, 2, 5, 5));
+         this.row.verticalAlignment(VerticalAlignment.CENTER);
+         this.buildContent();
+      }
+
+      return this.row;
+   }
+
+   // Highlight depends on the query, so this must be called before every mount.
+   public void applyQuery(String newQuery) {
+      if (Objects.equals(this.query, newQuery)) {
+         return;
+      }
+
+      this.query = newQuery;
+      if (this.row != null) {
+         this.nameLabel.text(ScreenUtils.highlight(this.ruleData.localName + " : ", newQuery));
+         this.catsLabel.text(ScreenUtils.highlight(this.catsText, newQuery).copy().withStyle(ChatFormatting.BLUE));
+         this.nameLabel.tooltip(ScreenUtils.buildTooltip(this.ruleData, newQuery));
+      }
+   }
+
+   private void refresh() {
+      this.row.clearChildren();
+      this.buildContent();
+   }
+
+   private void buildContent() {
+      this.isLocked = CarpetGUIClient.defaultRules.contains(this.orgName);
+      this.isFavorited = CarpetGUIClient.favoriteRules.contains(this.orgName);
+      this.currentBoolValue = this.ruleData.value.equalsIgnoreCase("true");
+      FlowLayout row = this.row;
+      FlowLayout leftCol = UIContainers.verticalFlow(Sizing.fill(50), Sizing.fill(100));
+      leftCol.verticalAlignment(VerticalAlignment.CENTER);
+      boolean modified = !Objects.equals(this.ruleData.value, this.ruleData.defaultValue);
+      String modifiedMark = modified ? " ✱" : "";
+      MutableComponent nameText = ScreenUtils.highlight(this.ruleData.localName + " : ", this.query).copy();
+      nameText.append(Component.literal(modifiedMark).withStyle(ChatFormatting.GOLD));
+      this.nameLabel = UIComponents.label(nameText);
+      this.nameLabel.color(modified ? Color.ofArgb(0xFFFFC24B) : Color.WHITE);
+      this.nameLabel.tooltip(ScreenUtils.buildTooltip(this.ruleData, this.query));
+      leftCol.child(this.nameLabel);
+      this.catsLabel = UIComponents.label(ScreenUtils.highlight(this.catsText, this.query).copy().withStyle(ChatFormatting.BLUE));
+      this.catsLabel.color(Color.ofArgb(-5592406));
+      leftCol.child(this.catsLabel);
+      row.child(leftCol);
+      FlowLayout rightCol = UIContainers.horizontalFlow(Sizing.fill(50), Sizing.fill(100));
+      rightCol.horizontalAlignment(HorizontalAlignment.RIGHT);
+      rightCol.verticalAlignment(VerticalAlignment.TOP);
+      rightCol.gap(4);
+      if (this.isTrueFalseRule) {
+         rightCol.child(this.buildBoolToggle());
+      } else {
+         this.buildTextInput(rightCol);
+      }
+
+      if (!Objects.equals(this.ruleData.value, this.ruleData.defaultValue)) {
+         rightCol.child(ScreenUtils.buildSpriteToggle(ScreenUtils.RESET, 10, 11, (wrapper) -> {
+            String cmd = !this.isGamerule && this.isLocked ? this.ruleData.manager + " setDefault " : this.ruleData.manager + " ";
+            this.sendCommand(cmd + this.orgName + " " + this.ruleData.defaultValue);
+            this.ruleData.value = this.ruleData.defaultValue;
+            this.refresh();
+            this.screen.refreshScreen();
+         }));
+      }
+
+      if (!this.isGamerule) {
+         rightCol.child(ScreenUtils.buildSpriteToggle(this.isLocked ? ScreenUtils.LOCK_ON : ScreenUtils.LOCK_OFF, 10, 11, (wrapper) -> {
+            this.isLocked = !this.isLocked;
+            if (!this.isLocked) {
+               this.sendCommand(this.ruleData.manager + " removeDefault " + this.orgName);
+            }
+
+            String cmd = this.isLocked ? this.ruleData.manager + " setDefault " : this.ruleData.manager + " ";
+            this.sendCommand(cmd + this.orgName + " " + this.ruleData.value);
+            if (this.isLocked) {
+               CarpetGUIClient.defaultRules.add(this.orgName);
+            } else {
+               CarpetGUIClient.defaultRules.remove(this.orgName);
+            }
+
+            ScreenUtils.swapTexture(wrapper, this.isLocked ? ScreenUtils.LOCK_ON : ScreenUtils.LOCK_OFF, 10, 11);
+            this.screen.refreshScreen();
+         }));
+      }
+
+      rightCol.child(ScreenUtils.buildSpriteToggle(this.isFavorited ? ScreenUtils.LOVE_ON : ScreenUtils.LOVE_OFF, 10, 11, (wrapper) -> {
+         this.isFavorited = !this.isFavorited;
+         if (this.isFavorited) {
+            CarpetGUIConfigManager.addFavoriteRule(this.orgName);
+            CarpetGUIClient.favoriteRules.add(this.orgName);
+         } else {
+            CarpetGUIConfigManager.removeFavoriteRule(this.orgName);
+            CarpetGUIClient.favoriteRules.remove(this.orgName);
+         }
+
+         if (this.screen.isFilterActive(RulesEditScreen.DefaultCategory.FAVORITE)) {
+            this.screen.refreshScreen();
+         }
+
+         ScreenUtils.swapTexture(wrapper, this.isFavorited ? ScreenUtils.LOVE_ON : ScreenUtils.LOVE_OFF, 10, 11);
+      }));
+      row.child(rightCol);
+   }
+
+   private FlowLayout buildBoolToggle() {
+      FlowLayout wrapper = UIContainers.horizontalFlow(Sizing.fixed(30), Sizing.fixed(13));
+      wrapper.carpetGUI$cursorStyle(CursorStyle.HAND);
+      wrapper.child(ScreenUtils.makeTexture(this.currentBoolValue ? ScreenUtils.TRUE_TEX : ScreenUtils.FALSE_TEX, 30, 13));
+      wrapper.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+         this.currentBoolValue = !this.currentBoolValue;
+         String var10001 = this.ruleData.manager;
+         this.sendCommand(var10001 + " " + this.orgName + " " + this.currentBoolValue);
+         this.ruleData.value = this.currentBoolValue ? "true" : "false";
+         this.refresh();
+         this.screen.refreshScreen();
+         return true;
+      });
+      return wrapper;
+   }
+
+   private void buildTextInput(FlowLayout rightCol) {
+      // Rules with preset options (e.g. language) render as a dedicated dropdown button:
+      // the old textbox+dropdown combo lived inside a ScrollContainer, whose scissor
+      // clipping cut the expanded entry list off-screen entirely.
+      if (!this.ruleData.suggestions.isEmpty()) {
+         this.buildPresetDropdown(rightCol);
+         return;
+      }
+
+      FlowLayout content = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+      TextBoxComponent box = UIComponents.textBox(Sizing.fill(100));
+      box.setMaxLength(114514);
+      box.setSuggestion(this.ruleData.value);
+
+      box.carpetGUI$focusGained().subscribe((FocusGained)(focusSource) -> {
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+         box.setSuggestion("");
+      });
+      box.carpetGUI$focusLost().subscribe((FocusLost)() -> {
+         String val = box.getValue();
+         if (!val.isEmpty()) {
+            this.sendCommand(this.ruleData.manager + " " + this.orgName + " " + val);
+            this.ruleData.value = val;
+            box.setValue("");
+            box.setSuggestion(this.ruleData.value);
+            this.refresh();
+            this.screen.refreshScreen();
+         }
+
+      });
+      content.child(box);
+
+      // T10/T12: EditBox has no content measurement, so Sizing.content rendered a black
+      // bar. Use a fixed pixel width derived from the meaningful value (last word wins —
+      // long enum descriptions are noise; cap between NARROW and a sane max).
+      int w = this.computeInputWidth();
+      FlowLayout wrapper = UIContainers.verticalFlow(Sizing.fixed(w), Sizing.fill(100));
+      this.wideInputWrapper = null;
+      wrapper.verticalAlignment(VerticalAlignment.CENTER);
+      ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(100), content);
+      scroll.scrollbarThiccness(5);
+      wrapper.child(scroll);
+      rightCol.child(wrapper);
+   }
+
+   /**
+    * Preset-option rules (suggestions non-empty) get a value button + expandable list.
+    * The expanded list is attached to the screen's root component so the scroll
+    * container's scissor clipping cannot cut it off.
+    */
+   private void buildPresetDropdown(FlowLayout rightCol) {
+      // T11: same content-sizing trap — the value button collapsed. Fixed width from
+      // the longest suggestion so the control is actually visible and clickable.
+      int w = this.computeSuggestionWidth();
+      FlowLayout wrapper = UIContainers.verticalFlow(Sizing.fixed(w), Sizing.fill(100));
+      wrapper.verticalAlignment(VerticalAlignment.CENTER);
+
+      DropdownComponent dropdown = UIComponents.dropdown(Sizing.fill(100));
+      dropdown.closeWhenNotHovered(false);
+      dropdown.carpetGUI$positioning(Positioning.absolute(0, 0));
+      for (String suggestion : this.ruleData.suggestions) {
+         dropdown.button(Component.literal(suggestion), (d) -> {
+            this.sendCommand(this.ruleData.manager + " " + this.orgName + " " + suggestion);
+            this.ruleData.value = suggestion;
+            closeActiveDropdown();
+            this.refresh();
+            this.screen.refreshScreen();
+         });
+      }
+
+      FlowLayout valueButton = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+      valueButton.padding(Insets.of(2, 2, 4, 4));
+      // Opaque inset background + hairline border so the control reads as a widget
+      // (the translucent row surface was invisible against the dark panel).
+      valueButton.surface(Surface.flat(UITheme.BG_INSET).and(Surface.outline(UITheme.BORDER_ACCENT)));
+      valueButton.child(UIComponents.label(Component.literal(this.ruleData.value)).color(Color.WHITE));
+      valueButton.child(UIComponents.label(Component.literal("▾")).color(Color.ofArgb(UITheme.ACCENT)));
+      valueButton.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> valueButton.surface(UITheme.rowHover()));
+      valueButton.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> valueButton.surface(UITheme.row()));
+      valueButton.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+         FlowLayout root = this.screen.rootComponent();
+         if (root == null) {
+            return true;
+         }
+         if (dropdown.carpetGUI$parent() == null) {
+            root.queue(() -> {
+               // T16-a: fixed pixel width — fill(100) re-anchors to the root and
+               // stretched the list across the whole screen when mounted here.
+               int listW = Math.max(computeSuggestionWidth(), valueButton.carpetGUI$fullSize().width());
+               dropdown.sizing(Sizing.fixed(listW), Sizing.content());
+               dropdown.carpetGUI$positioning(Positioning.absolute(
+                       valueButton.carpetGUI$x(),
+                       valueButton.carpetGUI$y() + valueButton.carpetGUI$fullSize().height()));
+               // T16-b: modal scrim under the list — clicking anywhere outside the
+               // list lands on the pad and closes the dropdown. Immune to coordinate drift.
+               FlowLayout scrim = UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(100));
+               scrim.surface(Surface.flat(0));
+               scrim.carpetGUI$positioning(Positioning.absolute(0, 0));
+               scrim.carpetGUI$mouseDown().subscribe((MouseDown)(ev2, btn2) -> {
+                  closeActiveDropdown();
+                  return true;
+               });
+               root.child(scrim);
+               root.child(dropdown);
+               activeDropdown = dropdown;
+               activeScrim = scrim;
+            });
+         }
+         return true;
+      });
+
+      wrapper.child(valueButton);
+      rightCol.child(wrapper);
+   }
+
+   public void applyInputWidth() {
+      // Input width is computed at build time; nothing to re-apply.
+   }
+
+   private static final int MIN_INPUT_PX = 46;
+   private static final int MAX_INPUT_PX = 130;
+
+   /**
+    * T12: the meaningful part of a value is usually its tail ("some.long.enum.VANILLA" →
+    * width of "VANILLA" + padding). Measure the last segment after '.'/'_'/' ' and clamp.
+    */
+   private int computeInputWidth() {
+      Font font = Minecraft.getInstance().font;
+      String v = this.ruleData.value == null ? "" : this.ruleData.value;
+      String meaningful = v;
+      int dot = Math.max(v.lastIndexOf('.'), Math.max(v.lastIndexOf('_'), v.lastIndexOf(' ')));
+      if (dot >= 0 && dot + 1 < v.length()) {
+         meaningful = v.substring(dot + 1);
+      }
+      int def = this.ruleData.defaultValue == null ? 0 : font.width(this.ruleData.defaultValue);
+      int w = Math.max(font.width(meaningful) + 14, Math.min(def + 14, 80));
+      return Math.max(MIN_INPUT_PX, Math.min(MAX_INPUT_PX, w));
+   }
+
+   private int computeSuggestionWidth() {
+      Font font = Minecraft.getInstance().font;
+      int widest = 0;
+      for (String sg : this.ruleData.suggestions) {
+         widest = Math.max(widest, font.width(sg == null ? "" : sg));
+      }
+      if (widest == 0) {
+         widest = font.width(this.ruleData.value);
+      }
+      return Math.max(MIN_INPUT_PX, Math.min(MAX_INPUT_PX + 20, widest + 18));
+   }
+
+   private boolean needsWideInput() {
+      if (this.ruleData.type == String.class) {
+         return true;
+      }
+
+      Font font = Minecraft.getInstance().font;
+      int widest = Math.max(font.width(this.ruleData.value), font.width(this.ruleData.defaultValue));
+      for(String suggestion : this.ruleData.suggestions) {
+         widest = Math.max(widest, font.width(suggestion));
+      }
+
+      return widest + INPUT_TEXT_PADDING > NARROW_INPUT_WIDTH;
+   }
+
+   /** Removes the currently open dropdown from the screen root, if any. */
+   public static void closeActiveDropdown() {
+      DropdownComponent open = activeDropdown;
+      if (open != null && open.carpetGUI$parent() != null) {
+         open.carpetGUI$parent().removeChild(open);
+      }
+      activeDropdown = null;
+      FlowLayout pad = activeScrim;
+      if (pad != null && pad.carpetGUI$parent() != null) {
+         pad.carpetGUI$parent().removeChild(pad);
+      }
+      activeScrim = null;
+   }
+
+   private void recordRecent() {
+      CarpetGUIClient.recentRules.removeIf((r) -> r.equalsIgnoreCase(this.orgName));
+      CarpetGUIClient.recentRules.add(0, this.orgName);
+      if (CarpetGUIClient.recentRules.size() > CarpetGUIConfigManager.MAX_RECENT_RULES) {
+         CarpetGUIClient.recentRules.remove(CarpetGUIClient.recentRules.size() - 1);
+      }
+      CarpetGUIConfigManager.recordRecentRule(this.orgName);
+   }
+
+   private void sendCommand(String cmd) {
+      ClientPacketListener conn = Minecraft.getInstance().getConnection();
+      if (this.screen.instantAffect && conn != null) {
+         recordRecent();
+         //? if <1.19 {
+         /*conn.send(new net.minecraft.network.protocol.game.ServerboundChatPacket("/" + cmd));
+         *///?} else {
+         conn.sendCommand(cmd);
+         //?}
+         // Show the sent command as action-bar feedback so the user sees the change was applied.
+         var player = Minecraft.getInstance().player;
+         if (player != null) {
+            //? if <26.1 {
+            /*player.displayClientMessage(Component.literal("\u2713 " + cmd).withStyle(ChatFormatting.GREEN), true);
+            *///?} else {
+            player.sendOverlayMessage(Component.literal("\u2713 " + cmd).withStyle(ChatFormatting.GREEN));
+            //?}
+         }
+      } else if (!this.screen.instantAffect) {
+         // Changes are queued into a rule group instead of applied; remind the user how they get applied.
+         var player = Minecraft.getInstance().player;
+         if (player != null) {
+            //? if <26.1 {
+            /*player.displayClientMessage(Component.translatable("gui.tip.queued_group").withStyle(ChatFormatting.GOLD), true);
+            *///?} else {
+            player.sendOverlayMessage(Component.translatable("gui.tip.queued_group").withStyle(ChatFormatting.GOLD));
+            //?}
+         }
+      } else {
+         // Not connected: the change cannot reach the server.
+         var player = Minecraft.getInstance().player;
+         if (player != null) {
+            //? if <26.1 {
+            /*player.displayClientMessage(Component.translatable("gui.tip.not_connected").withStyle(ChatFormatting.RED), true);
+            *///?} else {
+            player.sendOverlayMessage(Component.translatable("gui.tip.not_connected").withStyle(ChatFormatting.RED));
+            //?}
+         }
+      }
+   }
+}

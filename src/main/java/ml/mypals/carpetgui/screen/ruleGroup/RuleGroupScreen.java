@@ -1,0 +1,305 @@
+package ml.mypals.carpetgui.screen.ruleGroup;
+
+import ml.mypals.carpetgui.ui.theme.UITheme;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import ml.mypals.carpetgui.CarpetGUIClient;
+import ml.mypals.carpetgui.localChache.RulesCacheManager;
+import ml.mypals.carpetgui.network.RuleData;
+import ml.mypals.carpetgui.network.client.CarpetGUIClientPacketHandler;
+import ml.mypals.carpetgui.screen.ScreenTabBar;
+import ml.mypals.carpetgui.screen.ScreenUtils;
+import ml.mypals.carpetgui.ui.base.BaseOwoScreen;
+import ml.mypals.carpetgui.ui.component.TextBoxComponent;
+import ml.mypals.carpetgui.ui.component.UIComponents;
+import ml.mypals.carpetgui.ui.container.FlowLayout;
+import ml.mypals.carpetgui.ui.container.ScrollContainer;
+import ml.mypals.carpetgui.ui.container.UIContainers;
+import ml.mypals.carpetgui.ui.core.Color;
+import ml.mypals.carpetgui.ui.core.CursorStyle;
+import ml.mypals.carpetgui.ui.core.HorizontalAlignment;
+import ml.mypals.carpetgui.ui.core.Insets;
+import ml.mypals.carpetgui.ui.core.OwoUIAdapter;
+import ml.mypals.carpetgui.ui.core.Positioning;
+import ml.mypals.carpetgui.ui.core.Sizing;
+import ml.mypals.carpetgui.ui.core.Surface;
+import ml.mypals.carpetgui.ui.core.UIComponent;
+import ml.mypals.carpetgui.ui.core.VerticalAlignment;
+import ml.mypals.carpetgui.ui.event.UIEvents.*;
+import net.fabricmc.api.EnvType;
+import net.fabricmc.api.Environment;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Util;
+import org.jetbrains.annotations.NotNull;
+
+@Environment(EnvType.CLIENT)
+public class RuleGroupScreen extends BaseOwoScreen<FlowLayout> {
+   private FlowLayout leftContent;
+   private FlowLayout rightContent;
+   public boolean requestingRulesForNewGroup = false;
+   private List<TextBoxComponent> currentBoxes = new ArrayList();
+   private RuleGroup currentGroup;
+
+   protected @NotNull OwoUIAdapter<FlowLayout> createAdapter() {
+      return OwoUIAdapter.<FlowLayout>create(this, UIContainers::verticalFlow);
+   }
+
+   protected void build(FlowLayout root) {
+      ScreenTabBar.build(this.buildMain(root), ScreenTabBar.Tab.GROUPS);
+   }
+
+   protected FlowLayout buildMain(FlowLayout root) {
+      Map.Entry<FlowLayout, FlowLayout> master = ScreenUtils.makeMasterContainer(this.width, this.height, root);
+      CarpetGUIClient.cachedManagers = RulesCacheManager.loadKnownManagers();
+      List<RuleGroup> groups = RuleGroupLoader.loadAll();
+      this.leftContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+      this.leftContent.gap(2);
+      this.leftContent.padding(Insets.of(2));
+      if (!groups.isEmpty()) {
+         RuleGroup selected = (RuleGroup)groups.get(0);
+         this.currentGroup = selected;
+         this.currentBoxes = new ArrayList();
+
+         for(RuleCommand cmd : selected.commands()) {
+            this.leftContent.child(this.buildRow(cmd, this.currentBoxes));
+         }
+      }
+
+      ScrollContainer<FlowLayout> rulesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(80), this.leftContent);
+      rulesScroll.surface(Surface.flat(UITheme.BG_INSET));
+      FlowLayout bottomBar = this.buildBottomBar();
+      FlowLayout leftPanel = UIContainers.verticalFlow(Sizing.fill(80), Sizing.fill(99));
+      leftPanel.padding(Insets.of(2));
+      leftPanel.child(rulesScroll.sizing(Sizing.fill(100), Sizing.fill(90)));
+      leftPanel.child(bottomBar.carpetGUI$positioning(Positioning.relative(0, 99)).sizing(Sizing.fill(99), Sizing.fill(8)));
+      this.rightContent = UIContainers.verticalFlow(Sizing.fill(90), Sizing.content());
+      this.rightContent.gap(2);
+
+      for(RuleGroup group : groups) {
+         this.rightContent.child(this.buildGroupEntry(group));
+      }
+
+      ScrollContainer<FlowLayout> rightScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(20), Sizing.fill(99), this.rightContent);
+      ((FlowLayout)master.getValue()).child(leftPanel);
+      ((FlowLayout)master.getValue()).child(rightScroll);
+      root.child((UIComponent)master.getKey());
+      return (FlowLayout)master.getKey();
+   }
+
+   public void onFilesDrop(@NotNull List<Path> files) {
+      Path saveDir = RuleGroupLoader.GROUPS_DIR;
+      int imported = 0;
+      int skipped = 0;
+      Minecraft mc = Minecraft.getInstance();
+
+      for(Path path : files) {
+         if (!path.getFileName().toString().toLowerCase().endsWith(".txt")) {
+            ++skipped;
+            continue;
+         }
+
+         try {
+            Path target = saveDir.resolve(path.getFileName());
+            if (Files.exists(target)) {
+               // Never overwrite an existing group silently; rename the incoming file instead.
+               String base = path.getFileName().toString().replaceFirst("\\.txt$", "");
+               Path candidate = saveDir.resolve(base + "-imported.txt");
+               int n = 2;
+               while (Files.exists(candidate)) {
+                  candidate = saveDir.resolve(base + "-imported-" + n + ".txt");
+                  ++n;
+               }
+               target = candidate;
+               ++skipped;
+            }
+            Files.copy(path, target);
+            ++imported;
+         } catch (IOException e) {
+            RuleGroupLoader.LOGGER.error("Failed to import dropped file '{}'", path.getFileName(), e);
+         }
+      }
+
+      this.rebuildRightPanel();
+      if (mc.player != null && (imported > 0 || skipped > 0)) {
+         //? if <26.1 {
+         /*mc.player.displayClientMessage(Component.translatable("gui.rulegroups.import_result", imported, skipped).withStyle(imported > 0 ? ChatFormatting.GREEN : ChatFormatting.GOLD), true);
+         *///?} else {
+         mc.player.sendOverlayMessage(Component.translatable("gui.rulegroups.import_result", imported, skipped).withStyle(imported > 0 ? ChatFormatting.GREEN : ChatFormatting.GOLD));
+         //?}
+      }
+   }
+
+   private FlowLayout buildBottomBar() {
+      FlowLayout bar = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(100));
+      bar.verticalAlignment(VerticalAlignment.CENTER);
+      bar.horizontalAlignment(HorizontalAlignment.CENTER);
+      bar.padding(Insets.of(2));
+      bar.gap(6);
+      FlowLayout exec = ScreenUtils.btn(Component.translatable("gui.rulegroups.execute"), Sizing.content(), Sizing.fill(100), this::executeCurrent);
+      FlowLayout file = ScreenUtils.btn(Component.translatable("gui.rulegroups.file"), Sizing.content(), Sizing.fill(100), () ->
+              Util.getPlatform().openFile(RuleGroupLoader.GROUPS_DIR.toFile()));
+      FlowLayout newGroup = ScreenUtils.btn(Component.translatable("gui.rulegroups.new"), Sizing.content(), Sizing.fill(100), () -> {
+         this.requestingRulesForNewGroup = true;
+         CarpetGUIClientPacketHandler.openRuleEditScreen(false);
+      });
+      FlowLayout addCmd = ScreenUtils.btn(Component.translatable("gui.rulegroups.addcommand"), Sizing.content(), Sizing.fill(100), this::addCommandToCurrentGroup);
+      bar.child(exec);
+      bar.child(addCmd);
+      bar.child(file);
+      bar.child(newGroup);
+      return bar;
+   }
+
+   private void addCommandToCurrentGroup() {
+      if (this.currentGroup != null) {
+         int id = !this.currentGroup.commands().isEmpty() ? ((RuleCommand)this.currentGroup.commands().get(this.currentGroup.commands().size() - 1)).id() + 1 : 0;
+         RuleCommand blank = new RuleCommand(id, (String)null, (String)null, "", false, false);
+         this.currentGroup.commands().add(blank);
+         this.leftContent.child(this.buildRow(blank, this.currentBoxes));
+      }
+   }
+
+   private void saveCurrent() {
+      if (this.currentGroup != null) {
+         List<RuleCommand> updated = new ArrayList();
+
+         for(int i = 0; i < this.currentGroup.commands().size(); ++i) {
+            RuleCommand cm = (RuleCommand)this.currentGroup.commands().get(i);
+            updated.add(new RuleCommand(cm.id(), cm.prefix(), cm.ruleName(), ((TextBoxComponent)this.currentBoxes.get(i)).getValue(), cm.locked(), cm.understandable()));
+         }
+
+         RuleGroupLoader.save(new RuleGroup(this.currentGroup.name(), this.currentGroup.filePath(), updated));
+      }
+   }
+
+   private void executeCurrent() {
+      if (this.currentGroup != null) {
+         Minecraft mc = Minecraft.getInstance();
+         if (mc.player != null && mc.getConnection() != null) {
+            List<RuleCommand> cmds = this.currentGroup.commands();
+
+            for(int i = 0; i < cmds.size(); ++i) {
+               RuleCommand cmd = (RuleCommand)cmds.get(i);
+               String val = i < this.currentBoxes.size() ? ((TextBoxComponent)this.currentBoxes.get(i)).getValue() : null;
+               String result = cmd.toCommand(val);
+               //? if <1.19 {
+               /*mc.getConnection().send(new net.minecraft.network.protocol.game.ServerboundChatPacket(result));
+               *///?} else {
+               if (result.startsWith("/")) {
+                  mc.getConnection().sendCommand(result.substring(1));
+               } else {
+                  mc.getConnection().sendChat(result);
+               }
+               //?}
+            }
+
+         }
+      }
+   }
+
+   private FlowLayout buildGroupEntry(RuleGroup group) {
+      FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(20));
+      boolean selected = this.currentGroup.name().equals(group.name());
+      row.surface(Surface.flat(selected ? 1342572038 : 537265670));
+      row.verticalAlignment(VerticalAlignment.CENTER);
+      row.horizontalAlignment(HorizontalAlignment.CENTER);
+      row.carpetGUI$cursorStyle(CursorStyle.HAND);
+      String displayName = ScreenUtils.truncateWithEllipsis(group.name(), Minecraft.getInstance().font, 150);
+      UIComponent nameLabel = UIComponents.label(Component.literal(displayName)).color(Color.WHITE).carpetGUI$horizontalSizing(Sizing.fill(80));
+      nameLabel.tooltip(Component.literal(group.name()));
+      row.child(nameLabel);
+      row.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+         this.setGroup(group);
+         this.rebuildRightPanel();
+         return true;
+      });
+      FlowLayout del = ScreenUtils.buildSpriteToggle(ScreenUtils.NO, 10, 11, (wrapper) -> {
+         RuleGroupLoader.delete(group);
+         this.rebuildRightPanel();
+         if (this.currentGroup != null && this.currentGroup.name().equals(group.name())) {
+            this.leftContent.clearChildren();
+            this.currentBoxes.clear();
+            this.currentGroup = null;
+         }
+
+      });
+      del.sizing(Sizing.fixed(14), Sizing.fixed(14));
+      row.child(del);
+      return row;
+   }
+
+   private void rebuildRightPanel() {
+      this.rightContent.clearChildren();
+
+      for(RuleGroup group : RuleGroupLoader.loadAll()) {
+         if (this.currentGroup == null) {
+            this.currentGroup = group;
+         }
+
+         this.rightContent.child(this.buildGroupEntry(group));
+      }
+
+   }
+
+   private FlowLayout buildRow(RuleCommand cmd, List<TextBoxComponent> valueBoxes) {
+      FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(99), Sizing.fixed(10));
+      row.surface(UITheme.row());
+      row.verticalAlignment(VerticalAlignment.CENTER);
+      row.horizontalAlignment(HorizontalAlignment.LEFT);
+      row.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> row.surface(UITheme.rowHover()));
+      row.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> row.surface(UITheme.row()));
+      String text = cmd.value() != null ? cmd.value() : "";
+      TextBoxComponent box;
+      if (cmd.prefix() != null) {
+         row.child(UIComponents.label(Component.literal(cmd.prefix()).withStyle(ChatFormatting.BLUE)).carpetGUI$horizontalSizing(Sizing.fill(12)));
+         String translatedName = cmd.ruleName();
+         RuleData ruleData = (RuleData)CarpetGUIClient.cachedCompleteRules.get(cmd.ruleName());
+         if (ruleData != null) {
+            translatedName = ruleData.localName;
+         }
+
+         String displayName = ScreenUtils.truncateWithEllipsis(translatedName, Minecraft.getInstance().font, 150);
+         UIComponent nameLabel = UIComponents.label(Component.literal(displayName)).color(cmd.locked() ? Color.ofArgb(-10496) : Color.WHITE).carpetGUI$horizontalSizing(Sizing.fill(50));
+         String defaultHint = cmd.locked() ? Component.translatable("gui.tip.default").getString() : "";
+         nameLabel.tooltip(Component.literal(defaultHint + translatedName));
+         row.child(nameLabel);
+         box = UIComponents.textBox(Sizing.fill(30));
+      } else {
+         box = UIComponents.textBox(Sizing.fill(92));
+      }
+
+      box.carpetGUI$focusGained().subscribe((FocusGained)(focusSource) -> Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F)));
+      box.carpetGUI$focusLost().subscribe(this::saveCurrent);
+      box.setMaxLength(114514);
+      box.text(text);
+      valueBoxes.add(box);
+      row.child(box);
+      FlowLayout delRow = ScreenUtils.buildSpriteToggle(ScreenUtils.NO, 10, 11, (wrapper) -> {
+         this.currentGroup.commands().remove(cmd);
+         this.leftContent.removeChild(row);
+      });
+      delRow.sizing(Sizing.fixed(12), Sizing.fixed(10)).carpetGUI$positioning(Positioning.relative(100, 0));
+      row.child(delRow);
+      return row;
+   }
+
+   private void setGroup(RuleGroup group) {
+      this.currentGroup = group;
+      this.leftContent.clearChildren();
+      this.currentBoxes = new ArrayList();
+
+      for(RuleCommand cmd : group.commands()) {
+         this.leftContent.child(this.buildRow(cmd, this.currentBoxes));
+      }
+
+   }
+}

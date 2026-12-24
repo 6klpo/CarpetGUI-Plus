@@ -1,0 +1,729 @@
+package ml.mypals.carpetgui.screen.rulesEditScreen;
+
+import ml.mypals.carpetgui.ui.theme.UITheme;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
+import ml.mypals.carpetgui.CarpetGUIClient;
+import ml.mypals.carpetgui.network.RuleData;
+import ml.mypals.carpetgui.screen.ScreenTabBar;
+import ml.mypals.carpetgui.screen.ScreenUtils;
+import ml.mypals.carpetgui.screen.SettingsPanel;
+import ml.mypals.carpetgui.screen.ruleGroup.RuleCommand;
+import ml.mypals.carpetgui.screen.ruleGroup.RuleGroup;
+import ml.mypals.carpetgui.screen.ruleGroup.RuleGroupLoader;
+import ml.mypals.carpetgui.screen.ruleGroup.RuleGroupScreen;
+import ml.mypals.carpetgui.settings.CarpetGUIConfigManager;
+import ml.mypals.carpetgui.ui.base.BaseOwoScreen;
+import ml.mypals.carpetgui.ui.component.LabelComponent;
+import ml.mypals.carpetgui.ui.component.TextBoxComponent;
+import ml.mypals.carpetgui.ui.component.TextureComponent;
+import ml.mypals.carpetgui.ui.component.UIComponents;
+import ml.mypals.carpetgui.ui.container.FlowLayout;
+import ml.mypals.carpetgui.ui.container.OverlayContainer;
+import ml.mypals.carpetgui.ui.container.ScrollContainer;
+import ml.mypals.carpetgui.ui.container.UIContainers;
+import ml.mypals.carpetgui.ui.core.Color;
+import ml.mypals.carpetgui.ui.core.CursorStyle;
+import ml.mypals.carpetgui.ui.core.HorizontalAlignment;
+import ml.mypals.carpetgui.ui.core.Insets;
+import ml.mypals.carpetgui.ui.core.OwoUIAdapter;
+import ml.mypals.carpetgui.ui.core.Positioning;
+import ml.mypals.carpetgui.ui.core.Sizing;
+import ml.mypals.carpetgui.ui.core.Surface;
+import ml.mypals.carpetgui.ui.core.UIComponent;
+import ml.mypals.carpetgui.ui.core.VerticalAlignment;
+import ml.mypals.carpetgui.ui.util.FocusHandler;
+import ml.mypals.carpetgui.ui.event.UIEvents.*;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+//? if >=1.21.9 {
+import net.minecraft.client.input.KeyEvent;
+import com.mojang.blaze3d.platform.InputConstants;
+//?}
+import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvents;
+import org.jetbrains.annotations.NotNull;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
+   private static final Logger log = LoggerFactory.getLogger(RulesEditScreen.class);
+   public boolean instantAffect;
+   private FlowLayout saveDialog;
+   private OverlayContainer<FlowLayout> dialogOverlay;
+   public double lastRuleListScroll = (double)0.0F;
+   // Combined with AND; empty means "all". Static so the selection survives reopening the screen.
+   private static final LinkedHashSet<String> activeFilters = new LinkedHashSet();
+   private static final int SEARCH_DEBOUNCE_TICKS = 2;
+   private static final String MANAGER_FILTER_PREFIX = "manager:";
+   private static final String CATEGORY_FILTER_PREFIX = "category:";
+   private String lastQuery = "";
+   private int searchDebounceTicks = 0;
+   private boolean searchDebounceKeepScroll = false;
+   private FlowLayout leftPanel;
+   private FlowLayout rightPanel;
+   private FlowLayout rulesListLayout;
+   private FlowLayout categoriesListLayout;
+   private LabelComponent currentCategoryLabel;
+   private LabelComponent translationHintLabel;
+   private TextBoxComponent searchBox;
+   /** Active category tab: 0=functions, 1=gameplay, 2=managers. */
+   private int activeCategoryTab = 0;
+   private FlowLayout tabFunctions;
+   private FlowLayout tabGameplay;
+   private FlowLayout tabManagers;
+   private final java.util.List<UIComponent> rowsFunctions = new ArrayList<>();
+   private final java.util.List<UIComponent> rowsGameplay = new ArrayList<>();
+   private final java.util.List<UIComponent> rowsManagers = new ArrayList<>();
+   private ScrollContainer<FlowLayout> categoriesScroll;
+   private ScrollContainer<FlowLayout> rulesScroll;
+   private final Map<String, RuleWidget> ruleWidgets = new HashMap();
+   private final Map<RuleData, String> searchIndex = new IdentityHashMap();
+   private final Map<String, FlowLayout> categoryRows = new HashMap();
+   private final Map<String, LabelComponent> categoryMarks = new HashMap();
+
+   public RulesEditScreen(boolean instantAffect) {
+      this.instantAffect = instantAffect;
+   }
+
+   protected @NotNull OwoUIAdapter<FlowLayout> createAdapter() {
+      return OwoUIAdapter.<FlowLayout>create(this, UIContainers::verticalFlow);
+   }
+
+   protected void build(FlowLayout root) {
+      ScreenTabBar.build(this.buildMain(root), ScreenTabBar.Tab.RULES, this::applyPanelWidths);
+      // Any click anywhere on the root closes the open preset dropdown (T7).
+      root.carpetGUI$mouseDown().subscribe((ml.mypals.carpetgui.ui.event.UIEvents.MouseDown)(ev, btn) -> {
+         RuleWidget.closeActiveDropdown();
+         return false;
+      });
+   }
+
+   protected void init() {
+      super.init();
+      if (this.uiAdapter != null && this.searchBox != null) {
+         FocusHandler focusHandler = this.uiAdapter.rootComponent.carpetGUI$focusHandler();
+         if (focusHandler != null && focusHandler.focused() == null) {
+            focusHandler.focus(this.searchBox, UIComponent.FocusSource.MOUSE_CLICK);
+         }
+      }
+   }
+
+   @Override
+   public void tick() {
+      super.tick();
+      if (this.searchDebounceTicks > 0 && --this.searchDebounceTicks == 0) {
+         this.remountRules(this.searchDebounceKeepScroll);
+      }
+   }
+
+   protected FlowLayout buildMain(FlowLayout root) {
+      Map.Entry<FlowLayout, FlowLayout> master = ScreenUtils.makeMasterContainer(this.width, this.height, root);
+      ScreenUtils.DialogResult dialogResult = ScreenUtils.createSaveGroupDialog(this::saveModifiedRulesAsGroup, (ingnored) -> {
+         ScreenUtils.hideSaveDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
+         if (!this.instantAffect) {
+            this.instantAffect = true;
+            Minecraft.getInstance().setScreenAndShow(new RuleGroupScreen());
+         }
+
+      });
+      this.saveDialog = dialogResult.dialog();
+      this.dialogOverlay = dialogResult.overlay();
+      this.leftPanel = UIContainers.verticalFlow(Sizing.fill(100 - CarpetGUIConfigManager.categoryPanelWidth), Sizing.fill(100));
+      leftPanel.padding(Insets.of(5));
+      FlowLayout searchRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(10));
+      searchRow.verticalAlignment(VerticalAlignment.CENTER);
+      searchRow.padding(Insets.of(2, 2, 4, 4));
+      searchRow.surface(UITheme.inset());
+      TextureComponent searchIcon = UIComponents.texture(Identifier.fromNamespaceAndPath("carpetguiplus", "ui/search.png"), 0, 0, 10, 11, 10, 11);
+      searchIcon.sizing(Sizing.fixed(10), Sizing.fixed(11));
+      searchIcon.carpetGUI$margins(Insets.of(0, 0, 2, 0));
+      searchRow.child(searchIcon);
+      // FILL sizing resolves against the row's full child space, so icon (fixed 10px) +
+      // textbox (fill(100)) overflowed the row by ~12px. Reserve room for icon + gap.
+      this.searchBox = UIComponents.textBox(Sizing.fill(97));
+      this.searchBox.setMaxLength(100);
+      this.searchBox.onChanged().subscribe(this::onSearch);
+      this.searchBox.carpetGUI$focusGained().subscribe((FocusGained)(source) -> this.onSearch(this.searchBox.getValue()));
+      searchRow.child(this.searchBox);
+      leftPanel.child(searchRow);
+      this.rulesListLayout = UIContainers.verticalFlow(Sizing.fill(99), Sizing.content());
+      this.rulesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(90), this.rulesListLayout);
+      this.rulesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.WHITE));
+      this.rulesListLayout.cullOutside(this.rulesScroll);
+      leftPanel.child(this.rulesScroll);
+      // Panel width follows its content (longest category name) instead of a fixed percent.
+      this.rightPanel = UIContainers.verticalFlow(Sizing.content(8), Sizing.fill(100));
+      rightPanel.padding(Insets.of(5));
+      this.currentCategoryLabel = UIComponents.label(Component.literal(""));
+      this.currentCategoryLabel.color(Color.WHITE);
+      this.currentCategoryLabel.carpetGUI$margins(Insets.of(2, 6, 4, 0));
+      rightPanel.child(this.currentCategoryLabel);
+      this.translationHintLabel = UIComponents.label(Component.literal(""));
+      this.translationHintLabel.color(Color.ofArgb(0xFFE0A24B));
+      this.translationHintLabel.carpetGUI$margins(Insets.of(0, 6, 2, 0));
+      rightPanel.child(this.translationHintLabel);
+      this.categoriesListLayout = UIContainers.verticalFlow(Sizing.fill(98), Sizing.content());
+      // Tab strip: functions / gameplay / managers (one page at a time instead of one long list).
+      FlowLayout tabStrip = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+      tabStrip.carpetGUI$margins(Insets.of(0, 4, 0, 0));
+      this.tabFunctions = this.buildTabButton("gui.category.tab.functions", 0);
+      this.tabGameplay = this.buildTabButton("gui.category.tab.gameplay", 1);
+      this.tabManagers = this.buildTabButton("gui.category.tab.managers", 2);
+      tabStrip.child(this.tabFunctions);
+      tabStrip.child(this.tabGameplay);
+      tabStrip.child(this.tabManagers);
+      rightPanel.child(tabStrip);
+      this.categoriesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(100), this.categoriesListLayout);
+      this.categoriesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.WHITE));
+      this.categoriesScroll.surface(UITheme.inset());
+      this.categoriesScroll.scrollbarThiccness(10);
+      rightPanel.child(this.categoriesScroll);
+      FlowLayout exportBar = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+      exportBar.padding(Insets.of(4, 4, 2, 2));
+      exportBar.child(ScreenUtils.btn(Component.translatable("gui.category.export"), Sizing.fill(50), Sizing.content(), this::exportModifiedRules));
+      exportBar.child(ScreenUtils.btn(Component.translatable("gui.rulegroups.file"), Sizing.fill(50), Sizing.content(), () ->
+              //? if >=26.3 {
+              com.mojang.blaze3d.Blaze3D.openPath(RuleGroupLoader.GROUPS_DIR)
+              //?} else {
+              /*Util.getPlatform().openFile(RuleGroupLoader.GROUPS_DIR.toFile())
+              *///?}
+      ));
+      rightPanel.child(exportBar);
+      ((FlowLayout)master.getValue()).child(leftPanel);
+      ((FlowLayout)master.getValue()).child(rightPanel);
+      root.child((UIComponent)master.getKey());
+      this.rebuildCategoriesList();
+      this.remountRules(false);
+      //? if <1.21.9 {
+      /*ScreenKeyboardEvents.afterKeyPress(this).register((screen, key, scancode, modifiers) -> {
+         if ((modifiers & 2) != 0 && key == 83) {
+            ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
+         }
+      });
+      *///?} else {
+      ScreenKeyboardEvents.afterKeyPress(this).register((ScreenKeyboardEvents.AfterKeyPress)(screen, key) -> {
+         if (key.hasControlDown() && key.key() == InputConstants.KEY_S) {
+            ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
+         }
+      });
+      //?}
+      return (FlowLayout)master.getKey();
+   }
+
+   //? if <1.21.9 {
+   /*@Override
+   public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+      if ((Screen.hasControlDown() || (modifiers & 2) != 0) && keyCode == 83) {
+         ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
+         return true;
+      }
+      return super.keyPressed(keyCode, scanCode, modifiers);
+   }
+   *///?} else {
+   @Override
+   public boolean keyPressed(KeyEvent input) {
+      if (input.hasControlDown() && input.key() == InputConstants.KEY_S) {
+         ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
+         return true;
+      }
+      return super.keyPressed(input);
+   }
+   //?}
+
+   private static final DateTimeFormatter EXPORT_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+
+   /** Writes all currently modified rules as an executable command list into the groups folder. */
+   private void exportModifiedRules() {
+      List<RuleCommand> commands = collectModifiedRuleCommands();
+      if (commands.isEmpty()) {
+         Minecraft mc = Minecraft.getInstance();
+         if (mc.player != null) {
+            //? if <26.1 {
+            /*mc.player.displayClientMessage(Component.translatable("gui.export.none").withStyle(ChatFormatting.GOLD), true);
+            *///?} else {
+            mc.player.sendOverlayMessage(Component.translatable("gui.export.none").withStyle(ChatFormatting.GOLD));
+            //?}
+         }
+         return;
+      }
+      String stamp = LocalDateTime.now().format(EXPORT_STAMP);
+      RuleGroup group = new RuleGroup("exported-" + stamp, RuleGroupLoader.GROUPS_DIR.resolve("exported-" + stamp + ".txt"), commands);
+      boolean ok = RuleGroupLoader.save(group);
+      Minecraft mc = Minecraft.getInstance();
+      if (mc.player != null) {
+         Component msg = ok
+                 ? Component.translatable("gui.export.done", group.name()).withStyle(ChatFormatting.GREEN)
+                 : Component.translatable("gui.export.failed").withStyle(ChatFormatting.RED);
+         //? if <26.1 {
+         /*mc.player.displayClientMessage(msg, true);
+         *///?} else {
+         mc.player.sendOverlayMessage(msg);
+         //?}
+      }
+      if (ok) {
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.EXPERIENCE_ORB_PICKUP, 1.0F));
+      }
+   }
+
+   private List<RuleCommand> collectModifiedRuleCommands() {
+      return CarpetGUIClient.cachedCompleteRules.values().stream()
+              .filter((r) -> !Objects.equals(r.defaultValue, r.value) || CarpetGUIClient.defaultRules.contains(r.name))
+              .map((rule) -> {
+                 String prefix = rule.isGamerule ? "gamerule" : rule.manager;
+                 return new RuleCommand(-1, prefix, rule.name, rule.value, CarpetGUIClient.defaultRules.contains(rule.name), true);
+              })
+              .toList();
+   }
+
+   private void saveModifiedRulesAsGroup(String groupName) {
+      List<RuleData> modifiedRules = CarpetGUIClient.cachedCompleteRules.values().stream().filter((r) -> !Objects.equals(r.defaultValue, r.value) || CarpetGUIClient.defaultRules.contains(r.name)).toList();
+      if (!modifiedRules.isEmpty()) {
+         List<RuleCommand> commands = modifiedRules.stream().map((rule) -> {
+            String prefix = rule.isGamerule ? "gamerule" : rule.manager;
+            return new RuleCommand(-1, prefix, rule.name, rule.value, CarpetGUIClient.defaultRules.contains(rule.name), true);
+         }).toList();
+         Path path = RuleGroupLoader.GROUPS_DIR.resolve(groupName + ".txt");
+         RuleGroup group = new RuleGroup(groupName, path, commands);
+         boolean success = RuleGroupLoader.save(group);
+         if (success) {
+            Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.RESPAWN_ANCHOR_CHARGE, 5.0F));
+         }
+
+      }
+   }
+
+   public void onSearch(String input) {
+      if (Objects.equals(input, this.lastQuery)) {
+         // Typed and erased back to the applied query: cancel the pending refresh.
+         this.searchDebounceTicks = 0;
+         return;
+      }
+
+      // Debounce so typing (including IME commits) only triggers one rebuild after a short pause.
+      // Keep the scroll position while refining a query; start from the top otherwise.
+      this.searchDebounceKeepScroll = !input.isEmpty() && !this.lastQuery.isEmpty();
+      this.searchDebounceTicks = SEARCH_DEBOUNCE_TICKS;
+   }
+
+   /** Root component for overlays that must escape scroll-container clipping (e.g. dropdown lists). */
+   public FlowLayout rootComponent() {
+      return this.uiAdapter == null ? null : (FlowLayout) this.uiAdapter.rootComponent;
+   }
+
+   public void refreshScreen() {
+      this.remountRules(true);
+   }
+
+   public boolean isFilterActive(DefaultCategory filter) {
+      return activeFilters.contains(filter.getName());
+   }
+
+   private void applyPanelWidths() {
+      this.leftPanel.sizing(Sizing.fill(100) , Sizing.fill(100)); // left keeps filling; right takes content width
+      this.rightPanel.sizing(Sizing.content(8), Sizing.fill(100));
+      this.ruleWidgets.values().forEach(RuleWidget::applyInputWidth);
+   }
+
+   private void toggleFilter(String name, boolean additive) {
+      if (Objects.equals(name, RulesEditScreen.DefaultCategory.ALL.getName())) {
+         activeFilters.clear();
+      } else if (additive) {
+         if (!activeFilters.remove(name)) {
+            activeFilters.add(name);
+         }
+      } else if (activeFilters.size() == 1 && activeFilters.contains(name)) {
+         activeFilters.clear();
+      } else {
+         activeFilters.clear();
+         activeFilters.add(name);
+      }
+
+      this.updateCategoryHighlights();
+      this.remountRules(false);
+   }
+   private void remountRules(boolean keepScroll) {
+      this.searchDebounceTicks = 0;
+      double roffset = this.rulesScroll.scrollOffset();
+      int rmax = this.rulesScroll.maxScroll();
+      this.lastRuleListScroll = keepScroll && rmax != 0 ? roffset / (double)rmax : (double)0.0F;
+      String query = this.searchBox.getValue();
+      this.lastQuery = query;
+      Predicate<RuleData> visible = this.filterPredicate(query);
+      if (!query.isEmpty()) {
+         String lowerQuery = query.toLowerCase(Locale.ROOT);
+         visible = visible.and((r) -> this.searchIndexFor(r).contains(lowerQuery));
+      }
+
+      List<RuleData> rules = CarpetGUIClient.cachedCompleteRules.values().stream().filter(visible).toList();
+      this.rebuildRulesList(rules.stream(), query);
+      this.updateFilterLabel(query, rules.size());
+      this.rulesScroll.scrollTo(this.lastRuleListScroll);
+   }
+
+   private Predicate<RuleData> filterPredicate(String query) {
+      Set<String> defaults = new HashSet(CarpetGUIClient.defaultRules);
+      Set<String> favorites = new HashSet(CarpetGUIClient.favoriteRules);
+      Set<String> recent = new HashSet(CarpetGUIClient.recentRules);
+      if (activeFilters.isEmpty()) {
+         return query.isEmpty() ? predicateFor(RulesEditScreen.DefaultCategory.ALL.getName(), defaults, favorites, recent) : (r) -> true;
+      } else {
+         Predicate<RuleData> combined = (r) -> true;
+
+         for(String filter : activeFilters) {
+            combined = combined.and(predicateFor(filter, defaults, favorites, recent));
+         }
+
+         return combined;
+      }
+   }
+
+   private static Predicate<RuleData> predicateFor(String filter, Set<String> defaults, Set<String> favorites, Set<String> recent) {
+      if (filter.startsWith(MANAGER_FILTER_PREFIX)) {
+         String manager = filter.substring(MANAGER_FILTER_PREFIX.length());
+         return (r) -> manager.equals(r.isGamerule ? "gamerule" : r.manager);
+      }
+
+      if (filter.startsWith(CATEGORY_FILTER_PREFIX)) {
+         String categoryId = filter.substring(CATEGORY_FILTER_PREFIX.length());
+         return (r) -> r.categories.stream().anyMatch((e) -> Objects.equals(e.getKey(), categoryId));
+      }
+
+      if (Objects.equals(filter, RulesEditScreen.DefaultCategory.DEFAULT.getName())) {
+         return (r) -> defaults.contains(r.name);
+      } else if (Objects.equals(filter, RulesEditScreen.DefaultCategory.FAVORITE.getName())) {
+         return (r) -> favorites.contains(r.name);
+      } else if (Objects.equals(filter, RulesEditScreen.DefaultCategory.RECENT.getName())) {
+         return (r) -> recent.contains(r.name);
+      } else if (Objects.equals(filter, RulesEditScreen.DefaultCategory.MODIFIED.getName())) {
+         return (r) -> !r.defaultValue.equals(r.value);
+      } else if (Objects.equals(filter, RulesEditScreen.DefaultCategory.GAMERULES.getName())) {
+         return (r) -> !r.categories.isEmpty() && ((String)((Map.Entry)r.categories.get(0)).getKey()).equals("gamerule");
+      } else if (Objects.equals(filter, RulesEditScreen.DefaultCategory.ALL.getName())) {
+         return (r) -> !r.categories.isEmpty() && !((String)((Map.Entry)r.categories.get(0)).getKey()).equals("gamerule");
+      } else {
+         return (r) -> r.categories.stream().anyMatch((e) -> Objects.equals(e.getValue(), filter));
+      }
+   }
+
+   private String searchIndexFor(RuleData rule) {
+      return this.searchIndex.computeIfAbsent(rule, (r) -> {
+         StringBuilder sb = new StringBuilder(128);
+         appendSearchPart(sb, r.name);
+         appendSearchPart(sb, r.localName);
+         appendSearchPart(sb, r.description);
+         appendSearchPart(sb, r.localDescription);
+         if (r.categories != null) {
+            for(Map.Entry<String, String> entry : r.categories) {
+               appendSearchPart(sb, entry.getKey());
+               appendSearchPart(sb, entry.getValue());
+            }
+         }
+         return sb.toString();
+      });
+   }
+
+   private static void appendSearchPart(StringBuilder sb, String part) {
+      if (part != null && !part.isEmpty()) {
+         sb.append(part.toLowerCase(Locale.ROOT)).append('\n');
+      }
+   }
+
+   private void updateFilterLabel(String query, int count) {
+      MutableComponent text;
+      if (activeFilters.isEmpty()) {
+         text = query.isEmpty() ? RulesEditScreen.DefaultCategory.getDisplayName(RulesEditScreen.DefaultCategory.ALL.getName()).copy() : Component.translatable("gui.category.searching");
+      } else {
+         text = Component.literal("");
+         boolean first = true;
+
+         for(String filter : activeFilters) {
+            if (!first) {
+               text.append(" + ");
+            }
+
+            text.append(RulesEditScreen.DefaultCategory.getDisplayName(filter));
+            first = false;
+         }
+      }
+
+      // T17: show the count for every state, including plain "全部" (it used to be the
+      // only view without a number, which read as inconsistent).
+      text.append(" - " + count);
+
+      this.currentCategoryLabel.text(text);
+   }
+
+   /**
+    * Counts rules whose localized name is still the raw rule id (i.e. no translation was found for
+    * the current language) and shows a hint with the list of offenders in the tooltip.
+    */
+   private void updateTranslationHint() {
+      if (this.translationHintLabel == null) {
+         return;
+      }
+
+      List<String> missing = CarpetGUIClient.cachedCompleteRules.values().stream()
+              .filter((r) -> Objects.equals(r.localName, r.name) && r.name.length() > 3)
+              .map((r) -> r.manager + ":" + r.name)
+              .sorted()
+              .toList();
+
+      if (missing.isEmpty()) {
+         this.translationHintLabel.text(Component.literal(""));
+         this.translationHintLabel.carpetGUI$tooltip(java.util.List.<net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent>of());
+         return;
+      }
+
+      this.translationHintLabel.text(Component.translatable("gui.translation.missing", missing.size()));
+      MutableComponent tip = Component.translatable("gui.translation.missing.tip").append("\n");
+      int shown = 0;
+      for (String entry : missing) {
+         if (++shown > 40) {
+            tip.append(Component.literal("… +" + (missing.size() - 40)).withStyle(ChatFormatting.GRAY));
+            break;
+         }
+         tip.append(Component.literal(entry + "\n").withStyle(ChatFormatting.GRAY));
+      }
+      this.translationHintLabel.tooltip(tip);
+   }
+
+   private void updateCategoryHighlights() {
+      this.categoryRows.forEach((name, row) -> {
+         boolean selected = Objects.equals(name, RulesEditScreen.DefaultCategory.ALL.getName()) ? activeFilters.isEmpty() : activeFilters.contains(name);
+         row.surface(Surface.flat(selected ? 1342572038 : 537265670));
+         this.categoryMarks.get(name).text(Component.literal(selected ? "✔" : ""));
+      });
+   }
+
+   private void rebuildCategoriesList() {
+      // Drop filters this server doesn't know, otherwise the list would be stuck empty.
+      activeFilters.removeIf((f) -> !f.startsWith(CATEGORY_FILTER_PREFIX) && !f.startsWith(MANAGER_FILTER_PREFIX) && !CarpetGUIClient.cachedCategories.contains(f));
+      this.categoryRows.clear();
+      this.categoryMarks.clear();
+      this.updateTranslationHint();
+      // Build the three tab pages; only the active one is displayed (crowded single list -> tabs).
+      this.rowsFunctions.clear();
+      this.rowsGameplay.clear();
+      this.rowsManagers.clear();
+
+      // Page 1 "functions": ALL / DEFAULT / GAMERULES / FAVORITE / RECENT / MODIFIED
+      CarpetGUIClient.cachedCategories.forEach((c) -> this.rowsFunctions.add(this.buildCategoryRow(c)));
+
+      // Page 2 "gameplay": carpet's official rule categories (survival/creative/tnt/...)
+      java.util.LinkedHashMap<String, String> officialCategories = new java.util.LinkedHashMap<>();
+      for(RuleData r : CarpetGUIClient.cachedCompleteRules.values()) {
+         for(Map.Entry<String, String> e : r.categories) {
+            if ("gamerule".equals(e.getKey()) || "unkown".equals(e.getKey())) {
+               continue;
+            }
+            officialCategories.putIfAbsent(e.getKey(), e.getValue());
+         }
+      }
+      officialCategories.forEach((id, displayName) -> this.rowsGameplay.add(this.buildOfficialCategoryRow(CATEGORY_FILTER_PREFIX + id, displayName)));
+
+      // Page 3 "managers": one row per rule source mod
+      java.util.Set<String> managers = new java.util.TreeSet<>();
+      CarpetGUIClient.cachedCompleteRules.values().forEach((r) -> managers.add(r.isGamerule ? "gamerule" : r.manager));
+      managers.removeIf(Objects::isNull);
+      managers.forEach((m) -> this.rowsManagers.add(this.buildCategoryRow(MANAGER_FILTER_PREFIX + m)));
+
+      this.applyCategoryTab();
+      this.updateCategoryHighlights();
+   }
+
+   /** Shows only the active tab's rows and recolors the tab strip. */
+   private void applyCategoryTab() {
+      java.util.List<UIComponent> rows = this.activeCategoryTab == 1 ? this.rowsGameplay
+              : this.activeCategoryTab == 2 ? this.rowsManagers : this.rowsFunctions;
+      this.categoriesListLayout.clearChildren();
+      this.categoriesListLayout.children(new ArrayList<>(rows));
+      this.refreshTabStrip();
+   }
+
+   private void refreshTabStrip() {
+      this.setTabActive(this.tabFunctions, this.activeCategoryTab == 0);
+      this.setTabActive(this.tabGameplay, this.activeCategoryTab == 1);
+      this.setTabActive(this.tabManagers, this.activeCategoryTab == 2);
+   }
+
+   private void setTabActive(FlowLayout tab, boolean active) {
+      if (tab == null) {
+         return;
+      }
+      tab.surface(Surface.flat(active ? 1342572038 : 537265670));
+   }
+
+   private void switchCategoryTab(int index) {
+      if (this.activeCategoryTab == index) {
+         return;
+      }
+      this.activeCategoryTab = index;
+      this.applyCategoryTab();
+      Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+   }
+
+   private FlowLayout buildTabButton(String labelKey, int index) {
+      FlowLayout tab = UIContainers.horizontalFlow(Sizing.content(), Sizing.content());
+      tab.padding(Insets.of(3, 3, 6, 6));
+      tab.verticalAlignment(VerticalAlignment.CENTER);
+      tab.carpetGUI$cursorStyle(CursorStyle.HAND);
+      LabelComponent label = UIComponents.label(Component.translatable(labelKey));
+      label.color(Color.WHITE);
+      tab.child(label);
+      tab.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
+         this.switchCategoryTab(index);
+         return true;
+      });
+      return tab;
+   }
+
+   private void rebuildRulesList(Stream<RuleData> stream, String query) {
+      Comparator<RuleData> order = activeFilters.contains(RulesEditScreen.DefaultCategory.RECENT.getName()) ? Comparator.comparingInt((rule) -> {
+         int index = CarpetGUIClient.recentRules.indexOf(rule.name);
+         return index < 0 ? Integer.MAX_VALUE : index;
+      }) : Comparator.comparingInt((rule) -> {
+         return rule.name.isEmpty() ? 0 : Character.toLowerCase(rule.name.charAt(0));
+      });
+      List<UIComponent> rows = stream.sorted(order).map((r) -> {
+         RuleWidget widget = this.getRuleWidget(r);
+         widget.applyQuery(query);
+         return (UIComponent)widget.getRow();
+      }).toList();
+      this.rulesListLayout.replaceChildren(rows);
+   }
+
+   private RuleWidget getRuleWidget(RuleData rule) {
+      RuleWidget widget = this.ruleWidgets.get(rule.name);
+      if (widget == null || widget.getRuleData() != rule) {
+         widget = new RuleWidget(rule, this);
+         this.ruleWidgets.put(rule.name, widget);
+      }
+
+      return widget;
+   }
+
+   private FlowLayout buildOfficialCategoryRow(String filterKey, String displayName) {
+      FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
+      row.padding(Insets.of(4, 4, 6, 6));
+      row.verticalAlignment(VerticalAlignment.CENTER);
+      row.carpetGUI$cursorStyle(CursorStyle.HAND);
+      LabelComponent label = UIComponents.label(Component.literal(displayName));
+      label.color(Color.WHITE);
+      row.child(label);
+      LabelComponent mark = UIComponents.label(Component.literal(""));
+      mark.color(Color.WHITE);
+      mark.carpetGUI$positioning(Positioning.relative(100, 50));
+      row.child(mark);
+      row.carpetGUI$tooltip(Component.literal(filterKey.substring(CATEGORY_FILTER_PREFIX.length())));
+      this.categoryRows.put(filterKey, row);
+      this.categoryMarks.put(filterKey, mark);
+      row.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
+         boolean additive = ScreenUtils.isKeyDown(340) || ScreenUtils.isKeyDown(344) || ScreenUtils.isKeyDown(341) || ScreenUtils.isKeyDown(345);
+         this.toggleFilter(filterKey, additive);
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+         return true;
+      });
+      return row;
+   }
+
+   private FlowLayout buildCategoryRow(String name) {
+      FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
+      row.padding(Insets.of(4, 4, 6, 6));
+      row.verticalAlignment(VerticalAlignment.CENTER);
+      row.carpetGUI$cursorStyle(CursorStyle.HAND);
+      LabelComponent label = UIComponents.label(RulesEditScreen.DefaultCategory.getDisplayName(name));
+      label.color(Color.WHITE);
+      row.child(label);
+      LabelComponent mark = UIComponents.label(Component.literal(""));
+      mark.color(Color.WHITE);
+      mark.carpetGUI$positioning(Positioning.relative(100, 50));
+      row.child(mark);
+      row.carpetGUI$tooltip(Component.translatable("gui.category.multiselect_hint"));
+      this.categoryRows.put(name, row);
+      this.categoryMarks.put(name, mark);
+      row.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
+         boolean additive = ScreenUtils.isKeyDown(340) || ScreenUtils.isKeyDown(344) || ScreenUtils.isKeyDown(341) || ScreenUtils.isKeyDown(345);
+         this.toggleFilter(name, additive);
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+         return true;
+      });
+      return row;
+   }
+
+   public static boolean matchesRule(List<String> parts, String input) {
+      if (input != null && !input.isEmpty() && parts != null && !parts.isEmpty()) {
+         String lower = input.toLowerCase();
+
+         for(String part : parts) {
+            if (part.toLowerCase().contains(lower) || part.contains(input)) {
+               return true;
+            }
+         }
+
+         return false;
+      } else {
+         return false;
+      }
+   }
+
+   public void onClose() {
+      if (SettingsPanel.isOpen((FlowLayout)this.uiAdapter.rootComponent)) {
+         SettingsPanel.close();
+      } else if (!this.instantAffect) {
+         ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
+      } else {
+         super.onClose();
+      }
+
+   }
+
+   public static enum DefaultCategory {
+      ALL("all"),
+      DEFAULT("default"),
+      GAMERULES("gamerules"),
+      FAVORITE("favorite"),
+      RECENT("recent"),
+      MODIFIED("modified");
+
+      private final String name;
+
+      private DefaultCategory(String name) {
+         this.name = name;
+      }
+
+      public String getName() {
+         return this.name;
+      }
+
+      public static Component getDisplayName(String name) {
+         for(DefaultCategory df : values()) {
+            if (df.getName().equals(name)) {
+               return Component.translatable("gui.category." + name);
+            }
+         }
+
+         return Component.translatable(name);
+      }
+   }
+}

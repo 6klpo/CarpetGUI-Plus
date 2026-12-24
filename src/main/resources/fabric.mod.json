@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "carpetguiplus",
+  "version": "${version}",
+  "name": "${name}",
+  "description": "Cool gui for carpet mod",
+  "authors": [
+    "Like"
+  ],
+  "contact": {},
+  "license": "MIT",
+  "icon": "assets/carpetguiplus/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "ml.mypals.carpetgui.CarpetGUI"
+    ],
+    "client": [
+      "ml.mypals.carpetgui.CarpetGUIClient"
+    ]
+  },
+  "mixins": [
+    "carpetgui.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": "*",
+    "minecraft": "${minecraft}",
+    "carpet": "*",
+    "fabric-api": "*",
+    "java": ">=${java_version}"
+  },
+  "accessWidener" : "accesswideners/${aw_file}",
+  "custom": {
+    "loom:injected_interfaces": {
+      "net/minecraft/client/gui/components/AbstractWidget": [
+        "ml/mypals/carpetgui/ui/inject/UIComponentStub"
+      ],
+      "net/minecraft/client/gui/components/EditBox": [
+        "ml/mypals/carpetgui/ui/inject/GreedyInputUIComponent"
+      ]
+    }
+  }
+}
