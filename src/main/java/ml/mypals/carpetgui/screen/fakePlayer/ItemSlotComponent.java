@@ -15,21 +15,33 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 /**
- * One 18x18 inventory slot rendered from the simplified server snapshot
- * (item id + count + display name). Clicks are handled by the screen, which
- * asks the server to move the real stack.
+ * One inventory slot rendered from the simplified server snapshot (item id
+ * + count + display name). The slot edge is parameterised (18px normally,
+ * shrinking to 14px in very narrow windows) and the item icon scales with
+ * it, so the component bounds — which drive click, hover and drag
+ * hit-testing — always match what is drawn. Clicks are handled by the
+ * screen, which asks the server to move the real stack.
  */
 public class ItemSlotComponent extends BaseUIComponent {
+    /** Vanilla slot edge; the icon inside it is 16px. */
+    public static final int DEFAULT_SIZE = 18;
+
     private final ItemStack stack;
     private final String placeholder;
+    private final int size;
     /** Lit while this slot is part of an in-progress drag / shift-sweep. */
     private boolean dragHighlight = false;
 
     public ItemSlotComponent(FakePlayerInventoryPayload.SlotInfo info, String placeholder) {
+        this(info, placeholder, DEFAULT_SIZE);
+    }
+
+    public ItemSlotComponent(FakePlayerInventoryPayload.SlotInfo info, String placeholder, int size) {
         this.placeholder = placeholder;
         this.stack = toStack(info);
-        this.carpetGUI$horizontalSizing(Sizing.fixed(18));
-        this.carpetGUI$verticalSizing(Sizing.fixed(18));
+        this.size = Math.max(10, Math.min(24, size));
+        this.carpetGUI$horizontalSizing(Sizing.fixed(this.size));
+        this.carpetGUI$verticalSizing(Sizing.fixed(this.size));
         this.carpetGUI$cursorStyle(CursorStyle.HAND);
         if (!this.stack.isEmpty()) {
             String name = info.displayName() == null || info.displayName().isEmpty()
@@ -38,6 +50,10 @@ public class ItemSlotComponent extends BaseUIComponent {
         } else if (placeholder != null && !placeholder.isEmpty()) {
             this.tooltip(Component.translatable(placeholder));
         }
+    }
+
+    public int slotSize() {
+        return this.size;
     }
 
     public void setDragHighlight(boolean highlight) {
@@ -66,12 +82,12 @@ public class ItemSlotComponent extends BaseUIComponent {
 
     @Override
     protected int determineHorizontalContentSize(Sizing sizing) {
-        return 18;
+        return this.size;
     }
 
     @Override
     protected int determineVerticalContentSize(Sizing sizing) {
-        return 18;
+        return this.size;
     }
 
     @Override
@@ -81,6 +97,33 @@ public class ItemSlotComponent extends BaseUIComponent {
         graphics.drawRectOutline(this.x, this.y, this.width, this.height,
                 this.hovered || this.dragHighlight ? UITheme.ACCENT : UITheme.BORDER_SUBTLE);
         if (!this.stack.isEmpty()) {
+            drawScaledItem(graphics);
+        } else if (this.placeholder != null && !this.placeholder.isEmpty()) {
+            String glyph = Component.translatable(this.placeholder).getString();
+            glyph = glyph.isEmpty() ? glyph : glyph.substring(0, 1);
+            if (!glyph.isEmpty()) {
+                int glyphX = this.x + (this.width - Minecraft.getInstance().font.width(glyph)) / 2;
+                int glyphY = this.y + Math.max(0, (this.height - 9) / 2);
+                //? if <26.1 {
+                /*graphics.drawString(Minecraft.getInstance().font, glyph,
+                        glyphX, glyphY, UITheme.TEXT_MUTED, false);
+                *///?} else {
+                graphics.text(Minecraft.getInstance().font, glyph,
+                        glyphX, glyphY, UITheme.TEXT_MUTED, false);
+                //?}
+            }
+        }
+    }
+
+    /**
+     * Draws the 16px vanilla icon (plus count decorations) scaled to fit
+     * inside this slot with a 1px inset. At the default 18px this is the
+     * unscaled vanilla draw; smaller slots scale icon and count together
+     * so nothing spills over the slot border.
+     */
+    private void drawScaledItem(OwoUIGraphics graphics) {
+        float scale = (this.size - 2) / 16.0F;
+        if (scale == 1.0F) {
             //? if <26.1 {
             /*graphics.renderItem(this.stack, this.x + 1, this.y + 1);
             graphics.renderItemDecorations(Minecraft.getInstance().font, this.stack, this.x + 1, this.y + 1);
@@ -88,20 +131,21 @@ public class ItemSlotComponent extends BaseUIComponent {
             graphics.extractItem(this.stack, this.x + 1, this.y + 1);
             graphics.extractItemDecorations(Minecraft.getInstance().font, this.stack, this.x + 1, this.y + 1);
             //?}
-        } else if (this.placeholder != null && !this.placeholder.isEmpty()) {
-            String glyph = Component.translatable(this.placeholder).getString();
-            glyph = glyph.isEmpty() ? glyph : glyph.substring(0, 1);
-            if (!glyph.isEmpty()) {
-                //? if <26.1 {
-                /*graphics.drawString(Minecraft.getInstance().font, glyph,
-                        this.x + (this.width - Minecraft.getInstance().font.width(glyph)) / 2,
-                        this.y + 5, UITheme.TEXT_MUTED, false);
-                *///?} else {
-                graphics.text(Minecraft.getInstance().font, glyph,
-                        this.x + (this.width - Minecraft.getInstance().font.width(glyph)) / 2,
-                        this.y + 5, UITheme.TEXT_MUTED, false);
-                //?}
-            }
+            return;
+        }
+        graphics.push();
+        try {
+            graphics.translate((float) (this.x + 1), (float) (this.y + 1));
+            graphics.scale(scale, scale);
+            //? if <26.1 {
+            /*graphics.renderItem(this.stack, 0, 0);
+            graphics.renderItemDecorations(Minecraft.getInstance().font, this.stack, 0, 0);
+            *///?} else {
+            graphics.extractItem(this.stack, 0, 0);
+            graphics.extractItemDecorations(Minecraft.getInstance().font, this.stack, 0, 0);
+            //?}
+        } finally {
+            graphics.pop();
         }
     }
 }

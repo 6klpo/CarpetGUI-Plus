@@ -26,6 +26,7 @@ import ml.mypals.carpetgui.ui.container.FlowLayout;
 import ml.mypals.carpetgui.ui.container.ScrollContainer;
 import ml.mypals.carpetgui.ui.container.UIContainers;
 import ml.mypals.carpetgui.ui.core.Color;
+import ml.mypals.carpetgui.ui.core.CursorStyle;
 import ml.mypals.carpetgui.ui.core.HorizontalAlignment;
 import ml.mypals.carpetgui.ui.core.Insets;
 import ml.mypals.carpetgui.ui.core.OwoUIAdapter;
@@ -35,10 +36,12 @@ import ml.mypals.carpetgui.ui.core.UIComponent;
 import ml.mypals.carpetgui.ui.core.VerticalAlignment;
 import ml.mypals.carpetgui.ui.event.UIEvents.*;
 import ml.mypals.carpetgui.ui.theme.UITheme;
+import ml.mypals.carpetgui.ui.util.FocusHandler;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 //? if <26.1 {
 /*import net.minecraft.client.gui.GuiGraphics;
 *///?} else {
@@ -50,6 +53,7 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.TextColor;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.NotNull;
 
@@ -67,6 +71,11 @@ import org.jetbrains.annotations.NotNull;
  * re-syncs a few ticks after spawn/kill), so bots appearing or leaving
  * show up without a manual refresh; spawn/kill also render optimistically
  * in a "pending" state until the next sync confirms them.
+ *
+ * Layout is responsive to the window width (see the ScreenUtils
+ * breakpoints): two columns normally, a narrower list when compact, and a
+ * single column with a chip picker on top when narrow, so large GUI
+ * scales and small windows never squeeze or overlap the panels.
  */
 @Environment(EnvType.CLIENT)
 public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
@@ -97,10 +106,24 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private List<FakePlayersSyncPayload.BotInfo> bots = new ArrayList<>();
     private FakePlayerInventoryPayload inventory = null;
     private String selectedName = null;
+    private FlowLayout contentContainer;
     private FlowLayout listContent;
+    private FlowLayout selectedContent;
     private FlowLayout inventoryContent;
+    private ScrollContainer<FlowLayout> listScroll;
+    private ScrollContainer<FlowLayout> inventoryScroll;
     private LabelComponent noticeLabel;
     private TextBoxComponent nameBox;
+    // Responsive layout state, recomputed from the shared ScreenUtils
+    // breakpoints. Fixed pixel widths are baked into the panels at build
+    // time, so a resize / GUI-scale / window-mode change that alters the
+    // layout key rebuilds the panels in place (see applyResponsiveLayout).
+    private boolean narrowLayout = false;
+    private boolean cursorCallbackRegistered = false;
+    private String builtLayoutKey = null;
+    private int spawnControlsHeight = 16;
+    private double pendingListScroll = -1;
+    private double pendingInventoryScroll = -1;
     private int pendingRefreshTicks = 0;
     private int tickCounter = 0;
     private int lastSyncRequestTick = -100;
@@ -131,7 +154,18 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     @Override
     protected void build(FlowLayout root) {
-        ScreenTabBar.build(this.buildMain(root), ScreenTabBar.Tab.BOTS);
+        // The settings panel's window-mode switch resizes the window without
+        // going through init(); the callback re-runs the responsive layout.
+        ScreenTabBar.build(this.buildMain(root), ScreenTabBar.Tab.BOTS, this::applyResponsiveLayout);
+    }
+
+    @Override
+    protected void init() {
+        // Resize and GUI-scale changes land here (super re-inflates the
+        // existing tree at the new size); swap the panels if the breakpoint
+        // layout no longer matches the window.
+        super.init();
+        applyResponsiveLayout();
     }
 
     @Override
@@ -166,6 +200,16 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     @Override
     public void tick() {
         super.tick();
+        // Scroll positions captured before a responsive panel rebuild are
+        // restored once the new containers have been laid out.
+        if (this.pendingListScroll >= 0 && this.listScroll != null) {
+            this.listScroll.scrollTo(this.pendingListScroll);
+            this.pendingListScroll = -1;
+        }
+        if (this.pendingInventoryScroll >= 0 && this.inventoryScroll != null) {
+            this.inventoryScroll.scrollTo(this.pendingInventoryScroll);
+            this.pendingInventoryScroll = -1;
+        }
         this.tickCounter++;
         if (this.pendingRefreshTicks > 0 && --this.pendingRefreshTicks == 0) {
             requestSync();
@@ -201,24 +245,184 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     protected FlowLayout buildMain(FlowLayout root) {
         INSTANCE = this;
         Map.Entry<FlowLayout, FlowLayout> master = ScreenUtils.makeMasterContainer(this.width, this.height, root);
-        ((FlowLayout) master.getValue()).child(buildLeftPanel());
-        ((FlowLayout) master.getValue()).child(buildRightPanel());
+        this.contentContainer = master.getValue();
+        applyPanels();
         root.child((UIComponent) master.getKey());
         // Draw the server-held cursor stack following the mouse, above the
         // panels. Registered once per screen instance (build runs once;
-        // resize only re-layouts), bound to this screen by Fabric.
-        //? if <26.1 {
-        /*ScreenEvents.afterRender(this).register((screen, drawContext, mouseX, mouseY, tickDelta) ->
-                drawCursor(drawContext, mouseX, mouseY));
-        *///?} elif >=26.4 {
-        /*ScreenEvents.afterExtract(this).register((screen, drawContext) ->
-                drawCursor(drawContext, drawContext.mouseX(), drawContext.mouseY()));
-        *///?} else {
-        ScreenEvents.afterExtract(this).register((ScreenEvents.AfterExtract) (screen, drawContext, mouseX, mouseY, tickDelta) ->
-                drawCursor(drawContext, mouseX, mouseY));
-        //?}
+        // responsive rebuilds only swap the panels below), bound to this
+        // screen by Fabric.
+        if (!this.cursorCallbackRegistered) {
+            this.cursorCallbackRegistered = true;
+            //? if <26.1 {
+            /*ScreenEvents.afterRender(this).register((screen, drawContext, mouseX, mouseY, tickDelta) ->
+                    drawCursor(drawContext, mouseX, mouseY));
+            *///?} elif >=26.4 {
+            /*ScreenEvents.afterExtract(this).register((screen, drawContext) ->
+                    drawCursor(drawContext, drawContext.mouseX(), drawContext.mouseY()));
+            *///?} else {
+            ScreenEvents.afterExtract(this).register((ScreenEvents.AfterExtract) (screen, drawContext, mouseX, mouseY, tickDelta) ->
+                    drawCursor(drawContext, mouseX, mouseY));
+            //?}
+        }
         requestSync();
         return (FlowLayout) master.getKey();
+    }
+
+    // ------------------------------------------------------------ responsive
+    //
+    // Breakpoints come from ScreenUtils: narrow (window < 560) is a single
+    // column — spawn controls, a wrapped chip strip for picking a bot, the
+    // selected bot's full row, then the inventories in their own vertical
+    // scroll. Compact (< 760) keeps two columns with a 150px list; regular
+    // windows get a 170-260px list. Every fixed width below is derived from
+    // these helpers at panel-build time, and applyResponsiveLayout rebuilds
+    // the panels whenever the derived layout changes (resize, GUI scale,
+    // settings window-mode), preserving input text, notice and scroll.
+
+    private int windowWidth() {
+        return Math.max(160, ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width)));
+    }
+
+    /** Height of the area under the tab bar. */
+    private int contentHeight() {
+        return Math.max(120, ScreenUtils.contentHeight(ScreenUtils.virtualHeight(this.height)));
+    }
+
+    private boolean computeNarrow() {
+        return ScreenUtils.isNarrow(ScreenUtils.virtualWidth(this.width)) || ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)) <= 0;
+    }
+
+    private int leftWidth() {
+        return computeNarrow() ? 0 : Math.max(120, ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)));
+    }
+
+    private int rightWidth() {
+        if (computeNarrow()) {
+            return windowWidth();
+        }
+        // Never let the two fixed columns exceed the window, whatever
+        // contentWidth reports.
+        return Math.max(160, Math.min(ScreenUtils.contentWidth(ScreenUtils.virtualWidth(this.width)),
+                windowWidth() - leftWidth()));
+    }
+
+    /** Usable width inside the inventory panel (padding + scrollbar reserved). */
+    private int availWidth() {
+        return Math.max(90, rightWidth() - (computeNarrow() ? 16 : 12));
+    }
+
+    private int slotGap() {
+        return availWidth() >= 134 ? 1 : 0;
+    }
+
+    /**
+     * Slot edge for the 9-wide grids: 18px whenever 9*18+8 gaps fit, then
+     * shrinking with the available width down to a 14px floor (below that
+     * the gap drops to 0 first). Scaling the slots — instead of scrolling
+     * the grid sideways — keeps every slot visible and keeps hit-testing
+     * identical to rendering, since the component bounds are the slot.
+     */
+    private int slotSize() {
+        return Math.max(14, Math.min(18, (availWidth() - 8 * slotGap()) / 9));
+    }
+
+    private String layoutKey() {
+        return windowWidth() + "x" + ScreenUtils.windowHeight(ScreenUtils.virtualHeight(this.height))
+                + ":" + computeNarrow() + ":" + ScreenUtils.isCompact(ScreenUtils.virtualWidth(this.width))
+                + ":" + ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width))
+                + ":" + ScreenUtils.contentWidth(ScreenUtils.virtualWidth(this.width))
+                + ":" + slotSize();
+    }
+
+    private void applyPanels() {
+        this.narrowLayout = computeNarrow();
+        this.builtLayoutKey = layoutKey();
+        this.contentContainer.clearChildren();
+        if (this.narrowLayout) {
+            this.contentContainer.child(buildNarrowPanel());
+        } else {
+            this.contentContainer.child(buildLeftPanel());
+            this.contentContainer.child(buildRightPanel());
+        }
+    }
+
+    private void applyResponsiveLayout() {
+        if (this.contentContainer == null || layoutKey().equals(this.builtLayoutKey)) {
+            return;
+        }
+        String nameText = this.nameBox == null ? "" : this.nameBox.getValue();
+        Component notice = this.noticeLabel == null ? null : this.noticeLabel.text();
+        boolean nameFocused = this.uiAdapter != null && this.nameBox != null
+                && this.uiAdapter.rootComponent.carpetGUI$focusHandler() != null
+                && this.uiAdapter.rootComponent.carpetGUI$focusHandler().focused() == this.nameBox;
+        double listProgress = scrollProgress(this.listScroll);
+        double inventoryProgress = scrollProgress(this.inventoryScroll);
+        // Slot components are about to be replaced; a drag in flight would
+        // otherwise finish against stale components.
+        cancelDrag();
+        applyPanels();
+        if (!nameText.isEmpty() && this.nameBox != null) {
+            this.nameBox.setValue(nameText);
+        }
+        if (notice != null && this.noticeLabel != null) {
+            this.noticeLabel.text(notice);
+        }
+        if (nameFocused && this.uiAdapter != null && this.nameBox != null) {
+            FocusHandler focusHandler = this.uiAdapter.rootComponent.carpetGUI$focusHandler();
+            if (focusHandler != null) {
+                focusHandler.focus(this.nameBox, UIComponent.FocusSource.MOUSE_CLICK);
+            }
+        }
+        this.pendingListScroll = listProgress;
+        this.pendingInventoryScroll = inventoryProgress;
+    }
+
+    private static double scrollProgress(ScrollContainer<FlowLayout> scroll) {
+        if (scroll == null || scroll.maxScroll() <= 0) {
+            return 0;
+        }
+        return Math.max(0, Math.min(1, scroll.scrollOffset() / scroll.maxScroll()));
+    }
+
+    private String truncate(String text, int budget) {
+        return ScreenUtils.truncateWithEllipsis(text == null ? "" : text,
+                Minecraft.getInstance().font, Math.max(12, budget));
+    }
+
+    private static MutableComponent colored(String text, int color) {
+        return Component.literal(text)
+                .withStyle(style -> style.withColor(TextColor.fromRgb(color & 0xFFFFFF)));
+    }
+
+    /** Single-line label truncated to budget, full text on hover. */
+    private LabelComponent truncatedLabel(String text, int budget, int color) {
+        String shown = truncate(text, budget);
+        LabelComponent label = UIComponents.label(colored(shown, color));
+        if (!shown.equals(text)) {
+            label.tooltip(Component.literal(text));
+        }
+        return label;
+    }
+
+    /** Label that wraps inside its column instead of overflowing it. */
+    private LabelComponent wrappingLabel(Component text, int color) {
+        LabelComponent label = UIComponents.label(text);
+        label.color(Color.ofArgb(color));
+        label.carpetGUI$horizontalSizing(Sizing.fill(100));
+        return label;
+    }
+
+    /** Fixed-width button; the label truncates to fit, full text on hover. */
+    private FlowLayout fixedBtn(Component full, int width, int height, int color, Runnable action) {
+        String plain = full.getString();
+        String shown = truncate(plain, width - 6);
+        FlowLayout button = ScreenUtils.btn(colored(shown, color),
+                Sizing.fixed(width), Sizing.fixed(height), action);
+        if (!shown.equals(plain)) {
+            button.carpetGUI$tooltip(full);
+        }
+        return button;
     }
 
     private ItemStack cursorStack() {
@@ -267,50 +471,147 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         onMouseReleased(button);
         return super.mouseReleased(mouseX, mouseY, button);
     }
-   //?}
+    *///?}
 
     // ------------------------------------------------------------------ left
 
-    private FlowLayout buildLeftPanel() {
-        FlowLayout panel = UIContainers.verticalFlow(Sizing.fill(44), Sizing.fill(99));
-        panel.padding(Insets.of(2));
-        panel.gap(2);
+    /**
+     * Name input + spawn/refresh, sized to the column it sits in. Wide
+     * enough columns get one row with the input taking the leftover width;
+     * narrow columns (compact list, small narrow windows) stack the input
+     * full-width above two equal buttons so nothing is squeezed out.
+     */
+    private FlowLayout buildSpawnControls(int panelInner) {
+        Component spawnLabel = Component.translatable("gui.bots.spawn_new");
+        Component refreshLabel = Component.translatable("gui.bots.refresh");
+        int spawnW = Minecraft.getInstance().font.width(spawnLabel.getString()) + 8;
+        int refreshW = Minecraft.getInstance().font.width(refreshLabel.getString()) + 8;
+        int nameW = panelInner - spawnW - refreshW - 6;
+        boolean twoRows = nameW < 64;
+        this.spawnControlsHeight = twoRows ? 34 : 16;
 
-        FlowLayout addRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
-        addRow.gap(3);
-        addRow.verticalAlignment(VerticalAlignment.CENTER);
-        this.nameBox = UIComponents.textBox(Sizing.fill(55));
+        this.nameBox = UIComponents.textBox(Sizing.fixed(twoRows ? Math.max(40, panelInner) : nameW));
         this.nameBox.setMaxLength(16);
         this.nameBox.setSuggestion(Component.translatable("gui.bots.name_hint").getString());
         this.nameBox.carpetGUI$focusGained().subscribe((FocusGained) (s) -> this.nameBox.setSuggestion(""));
-        addRow.child(this.nameBox);
-        addRow.child(ScreenUtils.btn(Component.translatable("gui.bots.spawn_new"),
-                Sizing.content(), Sizing.fixed(14), this::spawnFromInput));
-        addRow.child(ScreenUtils.btn(Component.translatable("gui.bots.refresh"),
-                Sizing.content(), Sizing.fixed(14), this::requestSync));
-        panel.child(addRow);
 
-        this.noticeLabel = UIComponents.label(Component.empty());
-        this.noticeLabel.color(Color.ofArgb(UITheme.WARN_AMBER));
-        panel.child(this.noticeLabel);
+        FlowLayout box = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+        box.gap(2);
+        if (!twoRows) {
+            FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+            row.gap(3);
+            row.verticalAlignment(VerticalAlignment.CENTER);
+            row.child(this.nameBox);
+            row.child(fixedBtn(spawnLabel, spawnW, 14, UITheme.TEXT_PRIMARY, this::spawnFromInput));
+            row.child(fixedBtn(refreshLabel, refreshW, 14, UITheme.TEXT_PRIMARY, this::requestSync));
+            box.child(row);
+        } else {
+            FlowLayout inputRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+            inputRow.verticalAlignment(VerticalAlignment.CENTER);
+            inputRow.child(this.nameBox);
+            box.child(inputRow);
+            int buttonW = Math.max(30, (panelInner - 3) / 2);
+            FlowLayout buttonRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+            buttonRow.gap(3);
+            buttonRow.verticalAlignment(VerticalAlignment.CENTER);
+            buttonRow.child(fixedBtn(spawnLabel, buttonW, 14, UITheme.TEXT_PRIMARY, this::spawnFromInput));
+            buttonRow.child(fixedBtn(refreshLabel, buttonW, 14, UITheme.TEXT_PRIMARY, this::requestSync));
+            box.child(buttonRow);
+        }
+        return box;
+    }
+
+    private LabelComponent buildNoticeLabel() {
+        this.noticeLabel = wrappingLabel(Component.empty(), UITheme.WARN_AMBER);
+        return this.noticeLabel;
+    }
+
+    private FlowLayout buildLeftPanel() {
+        int panelW = leftWidth();
+        FlowLayout panel = UIContainers.verticalFlow(Sizing.fixed(panelW), Sizing.fill(99));
+        panel.padding(Insets.of(2));
+        panel.gap(2);
+        panel.child(buildSpawnControls(panelW - 4));
+        panel.child(buildNoticeLabel());
 
         this.listContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
         this.listContent.gap(2);
         this.listContent.padding(Insets.of(2));
-        ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(
-                Sizing.fill(100), Sizing.fill(88), this.listContent);
-        scroll.surface(Surface.flat(UITheme.BG_INSET));
-        scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
-        panel.child(scroll);
+        int scrollH = Math.max(40, contentHeight() - this.spawnControlsHeight - 24);
+        this.listScroll = UIContainers.<FlowLayout>verticalScroll(
+                Sizing.fill(100), Sizing.fixed(scrollH), this.listContent);
+        this.listScroll.surface(Surface.flat(UITheme.BG_INSET));
+        this.listScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+        panel.child(this.listScroll);
         rebuildList();
         return panel;
     }
 
-    private void rebuildList() {
-        if (this.listContent == null) {
-            return;
+    /**
+     * Narrow single column: spawn controls and a wrapped chip strip for
+     * picking a bot stay pinned at the top, the selected bot's full row
+     * (state, position, spawn/kill/inventory/delete) sits under it, and
+     * the inventories scroll below. No function is dropped versus the
+     * two-column layout.
+     */
+    private FlowLayout buildNarrowPanel() {
+        int inner = windowWidth() - 4;
+        FlowLayout panel = UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(99));
+        panel.padding(Insets.of(2));
+        panel.gap(2);
+        panel.child(buildSpawnControls(inner));
+        panel.child(buildNoticeLabel());
+
+        this.listContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+        this.listContent.gap(2);
+        this.listContent.padding(Insets.of(2));
+        int chipsH = contentHeight() < 260 ? 34 : 48;
+        this.listScroll = UIContainers.<FlowLayout>verticalScroll(
+                Sizing.fill(100), Sizing.fixed(chipsH), this.listContent);
+        this.listScroll.surface(Surface.flat(UITheme.BG_INSET));
+        this.listScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+        panel.child(this.listScroll);
+
+        this.selectedContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+        panel.child(this.selectedContent);
+
+        this.inventoryContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+        this.inventoryContent.gap(2);
+        int inventoryH = Math.max(48, contentHeight() - this.spawnControlsHeight
+                - chipsH - selectedRowHeightEstimate() - 26);
+        this.inventoryScroll = UIContainers.<FlowLayout>verticalScroll(
+                Sizing.fill(100), Sizing.fixed(inventoryH), this.inventoryContent);
+        this.inventoryScroll.surface(Surface.flat(UITheme.BG_INSET));
+        this.inventoryScroll.padding(Insets.of(4));
+        this.inventoryScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+        panel.child(this.inventoryScroll);
+        rebuildList();
+        rebuildInventory();
+        return panel;
+    }
+
+    /** Height reserved for the selected bot's row in the narrow column. */
+    private int selectedRowHeightEstimate() {
+        FakePlayersSyncPayload.BotInfo selected = findBot(this.selectedName);
+        if (selected == null) {
+            return 22;
         }
-        this.listContent.clearChildren();
+        return selected.dimension() == null || selected.dimension().isEmpty() ? 48 : 62;
+    }
+
+    private FakePlayersSyncPayload.BotInfo findBot(String name) {
+        if (name == null) {
+            return null;
+        }
+        for (FakePlayersSyncPayload.BotInfo bot : this.bots) {
+            if (bot.name().equals(name)) {
+                return bot;
+            }
+        }
+        return this.optimisticBots.get(name);
+    }
+
+    private List<FakePlayersSyncPayload.BotInfo> shownBots() {
         List<FakePlayersSyncPayload.BotInfo> shown = new ArrayList<>();
         for (FakePlayersSyncPayload.BotInfo bot : this.optimisticBots.values()) {
             if (this.bots.stream().noneMatch(b -> b.name().equals(bot.name()))) {
@@ -318,85 +619,217 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             }
         }
         shown.addAll(this.bots);
-        if (shown.isEmpty()) {
-            this.listContent.child(UIComponents.label(
-                    Component.translatable("gui.bots.empty").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
+        return shown;
+    }
+
+    private void rebuildList() {
+        if (this.listContent == null) {
             return;
         }
+        List<FakePlayersSyncPayload.BotInfo> shown = shownBots();
+        if (this.narrowLayout) {
+            rebuildChips(shown);
+            rebuildSelected(shown);
+            return;
+        }
+        this.listContent.clearChildren();
+        if (shown.isEmpty()) {
+            this.listContent.child(wrappingLabel(
+                    Component.translatable("gui.bots.empty"), UITheme.TEXT_SECONDARY));
+            return;
+        }
+        // Panel padding + list padding + scrollbar reserve.
+        int rowW = Math.max(80, leftWidth() - 14);
         for (FakePlayersSyncPayload.BotInfo bot : shown) {
-            this.listContent.child(buildBotRow(bot));
+            this.listContent.child(buildBotRow(bot, rowW));
         }
     }
 
-    private FlowLayout buildBotRow(FakePlayersSyncPayload.BotInfo bot) {
+    /** Narrow mode: bot picker as chips packed into wrapped rows. */
+    private void rebuildChips(List<FakePlayersSyncPayload.BotInfo> shown) {
+        this.listContent.clearChildren();
+        if (shown.isEmpty()) {
+            this.listContent.child(wrappingLabel(
+                    Component.translatable("gui.bots.empty"), UITheme.TEXT_SECONDARY));
+            return;
+        }
+        int inner = Math.max(60, windowWidth() - 14);
+        FlowLayout row = null;
+        int rowUsed = 0;
+        for (FakePlayersSyncPayload.BotInfo bot : shown) {
+            int chipW = chipWidth(bot, inner);
+            if (row == null || rowUsed + 3 + chipW > inner) {
+                row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(14));
+                row.gap(3);
+                this.listContent.child(row);
+                rowUsed = 0;
+            }
+            row.child(buildBotChip(bot, chipW));
+            rowUsed += (rowUsed > 0 ? 3 : 0) + chipW;
+        }
+    }
+
+    private String botStateText(FakePlayersSyncPayload.BotInfo bot) {
+        boolean spawning = this.pendingSpawn.containsKey(bot.name()) && !bot.online();
+        boolean killing = this.pendingKill.containsKey(bot.name()) && bot.online();
+        String stateKey = spawning ? "gui.bots.pending_spawn"
+                : killing ? "gui.bots.pending_kill"
+                : bot.online() ? "gui.bots.online" : "gui.bots.offline";
+        return Component.translatable(stateKey).getString();
+    }
+
+    private int botDotColor(FakePlayersSyncPayload.BotInfo bot) {
+        boolean spawning = this.pendingSpawn.containsKey(bot.name()) && !bot.online();
+        boolean killing = this.pendingKill.containsKey(bot.name()) && bot.online();
+        return spawning || killing ? UITheme.WARN_AMBER
+                : bot.online() ? UITheme.SUCCESS : UITheme.TEXT_MUTED;
+    }
+
+    private int chipWidth(FakePlayersSyncPayload.BotInfo bot, int inner) {
+        int textW = Minecraft.getInstance().font.width(
+                "● " + bot.name() + " " + botStateText(bot));
+        return Math.max(36, Math.min(Math.min(inner, 170), textW + 12));
+    }
+
+    private FlowLayout buildBotChip(FakePlayersSyncPayload.BotInfo bot, int chipW) {
+        boolean selected = bot.name().equals(this.selectedName);
+        String state = botStateText(bot);
+        FlowLayout chip = UIContainers.horizontalFlow(Sizing.fixed(chipW), Sizing.fixed(14));
+        chip.surface(selected ? UITheme.selected() : UITheme.row());
+        chip.padding(Insets.of(0, 0, 6, 6));
+        chip.verticalAlignment(VerticalAlignment.CENTER);
+        chip.carpetGUI$cursorStyle(CursorStyle.HAND);
+        int nameBudget = chipW - 12
+                - Minecraft.getInstance().font.width("● ")
+                - Minecraft.getInstance().font.width(" " + state);
+        MutableComponent text = colored("● ", botDotColor(bot));
+        text.append(colored(truncate(bot.name(), nameBudget), UITheme.TEXT_PRIMARY));
+        text.append(colored(" " + state, UITheme.TEXT_SECONDARY));
+        chip.child(UIComponents.label(text));
+        chip.carpetGUI$tooltip(Component.literal(bot.name() + " " + state));
+        chip.carpetGUI$mouseDown().subscribe((MouseDown) (event, doubled) -> {
+            Minecraft.getInstance().getSoundManager().play(
+                    SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+            this.selectedName = bot.name();
+            sendAction(bot.name(), FakePlayerActionPayload.ACTION_INVENTORY, 0, false);
+            rebuildList();
+            return true;
+        });
+        return chip;
+    }
+
+    /** Narrow mode: the selected bot's full row under the chip strip. */
+    private void rebuildSelected(List<FakePlayersSyncPayload.BotInfo> shown) {
+        if (this.selectedContent == null) {
+            return;
+        }
+        this.selectedContent.clearChildren();
+        FakePlayersSyncPayload.BotInfo selected = null;
+        for (FakePlayersSyncPayload.BotInfo bot : shown) {
+            if (bot.name().equals(this.selectedName)) {
+                selected = bot;
+                break;
+            }
+        }
+        if (selected == null) {
+            this.selectedContent.child(wrappingLabel(
+                    Component.translatable("gui.bots.inventory_hint"), UITheme.TEXT_SECONDARY));
+            return;
+        }
+        this.selectedContent.child(buildBotRow(selected, Math.max(80, windowWidth() - 4)));
+    }
+
+    private FlowLayout buildBotRow(FakePlayersSyncPayload.BotInfo bot, int rowW) {
         boolean selected = bot.name().equals(this.selectedName);
         boolean spawning = this.pendingSpawn.containsKey(bot.name()) && !bot.online();
         boolean killing = this.pendingKill.containsKey(bot.name()) && bot.online();
-        FlowLayout row = UIContainers.verticalFlow(Sizing.fill(99), Sizing.content());
+        int inner = Math.max(40, rowW - 6);
+        FlowLayout row = UIContainers.verticalFlow(Sizing.fixed(rowW), Sizing.content());
         row.surface(selected ? UITheme.selected() : UITheme.row());
         row.padding(Insets.of(3));
         row.gap(2);
 
-        FlowLayout top = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(14));
-        top.gap(3);
-        top.verticalAlignment(VerticalAlignment.CENTER);
-        String stateKey = spawning ? "gui.bots.pending_spawn"
-                : killing ? "gui.bots.pending_kill"
-                : bot.online() ? "gui.bots.online" : "gui.bots.offline";
-        int dotColor = spawning || killing ? UITheme.WARN_AMBER
-                : bot.online() ? UITheme.SUCCESS : UITheme.TEXT_MUTED;
-        MutableComponent nameText = Component.literal("● ")
-                .withStyle(style -> style.withColor(TextColor.fromRgb(dotColor & 0xFFFFFF)));
-        nameText.append(Component.literal(bot.name())
-                .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_PRIMARY & 0xFFFFFF))));
-        nameText.append(Component.literal(" " + Component.translatable(stateKey).getString())
-                .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
+        String state = botStateText(bot);
+        int nameBudget = inner
+                - Minecraft.getInstance().font.width("● ")
+                - Minecraft.getInstance().font.width(" " + state);
+        MutableComponent nameText = colored("● ", botDotColor(bot));
+        nameText.append(colored(truncate(bot.name(), nameBudget), UITheme.TEXT_PRIMARY));
+        nameText.append(colored(" " + state, UITheme.TEXT_SECONDARY));
         LabelComponent name = UIComponents.label(nameText);
         name.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
-        name.carpetGUI$horizontalSizing(Sizing.fill(38));
-        top.child(name);
+        if (Minecraft.getInstance().font.width(bot.name()) > nameBudget) {
+            name.tooltip(Component.literal(bot.name()));
+        }
+        row.child(name);
+
+        // Action buttons get their own packed row(s) under the name instead
+        // of competing with it for the same line, so a compact 150px list
+        // never squeezes either.
+        List<FlowLayout> buttons = new ArrayList<>();
+        List<Integer> widths = new ArrayList<>();
         if (!spawning && !killing) {
             if (bot.online()) {
-                top.child(ScreenUtils.btn(Component.translatable("gui.bots.kill").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))),
-                        Sizing.content(), Sizing.fixed(13), () -> doKill(bot.name())));
+                addRowButton(buttons, widths, Component.translatable("gui.bots.kill"),
+                        UITheme.DANGER, inner, () -> doKill(bot.name()));
             } else {
-                top.child(ScreenUtils.btn(Component.translatable("gui.bots.spawn"),
-                        Sizing.content(), Sizing.fixed(13), () -> doSpawn(bot.name())));
+                addRowButton(buttons, widths, Component.translatable("gui.bots.spawn"),
+                        UITheme.TEXT_PRIMARY, inner, () -> doSpawn(bot.name()));
             }
         }
-        top.child(ScreenUtils.btn(Component.translatable("gui.bots.inventory"),
-                Sizing.content(), Sizing.fixed(13), () -> {
+        addRowButton(buttons, widths, Component.translatable("gui.bots.inventory"),
+                UITheme.TEXT_PRIMARY, inner, () -> {
                     this.selectedName = bot.name();
                     sendAction(bot.name(), FakePlayerActionPayload.ACTION_INVENTORY, 0, false);
                     rebuildList();
-                }));
+                });
         if (!bot.online() && !spawning) {
-            top.child(ScreenUtils.btn(Component.translatable("gui.bots.delete").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))),
-                    Sizing.content(), Sizing.fixed(13), () -> {
+            addRowButton(buttons, widths, Component.translatable("gui.bots.delete"),
+                    UITheme.DANGER, inner, () -> {
                         this.optimisticBots.remove(bot.name());
                         sendAction(bot.name(), FakePlayerActionPayload.ACTION_DELETE_RECORD, 0, false);
                         scheduleRefresh();
-                    }));
+                    });
         }
-        row.child(top);
+        FlowLayout buttonRow = null;
+        int rowUsed = 0;
+        for (int i = 0; i < buttons.size(); i++) {
+            int buttonW = widths.get(i);
+            if (buttonRow == null || rowUsed + 3 + buttonW > inner) {
+                buttonRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(13));
+                buttonRow.gap(3);
+                row.child(buttonRow);
+                rowUsed = 0;
+            }
+            buttonRow.child(buttons.get(i));
+            rowUsed += (rowUsed > 0 ? 3 : 0) + buttonW;
+        }
 
         if (bot.dimension() == null || bot.dimension().isEmpty()) {
             // Optimistic row for a brand-new name: no position known yet.
-            row.child(UIComponents.label(Component.translatable("gui.bots.pending_spawn")
-                    .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
+            row.child(truncatedLabel(
+                    Component.translatable("gui.bots.pending_spawn").getString(),
+                    inner, UITheme.TEXT_SECONDARY));
             return row;
         }
         String dimension = bot.dimension().replace("minecraft:", "");
         String info = String.format("%s  %d, %d, %d  %s", dimension,
                 (int) Math.floor(bot.x()), (int) Math.floor(bot.y()), (int) Math.floor(bot.z()),
                 bot.gameMode());
-        LabelComponent infoLabel = UIComponents.label(Component.literal(info).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
-        row.child(infoLabel);
+        row.child(truncatedLabel(info, inner, UITheme.TEXT_SECONDARY));
 
         String times = Component.translatable("gui.bots.last_join", formatTime(bot.lastJoin())).getString()
                 + "  " + Component.translatable("gui.bots.last_leave", formatTime(bot.lastLeave())).getString();
-        row.child(UIComponents.label(Component.literal(times).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF)))));
+        row.child(truncatedLabel(times, inner, UITheme.TEXT_MUTED));
         return row;
+    }
+
+    private void addRowButton(List<FlowLayout> buttons, List<Integer> widths,
+                              Component label, int color, int inner, Runnable action) {
+        int width = Math.max(24, Math.min(inner,
+                Minecraft.getInstance().font.width(label.getString()) + 8));
+        buttons.add(fixedBtn(label, width, 13, color, action));
+        widths.add(width);
     }
 
     private static String formatTime(long millis) {
@@ -434,15 +867,16 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     // ----------------------------------------------------------------- right
 
     private FlowLayout buildRightPanel() {
-        FlowLayout panel = UIContainers.verticalFlow(Sizing.fill(56), Sizing.fill(99));
+        FlowLayout panel = UIContainers.verticalFlow(Sizing.fixed(rightWidth()), Sizing.fill(99));
         panel.surface(Surface.flat(UITheme.BG_INSET));
         panel.padding(Insets.of(4));
         this.inventoryContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
         this.inventoryContent.gap(2);
-        ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(
-                Sizing.fill(100), Sizing.fill(100), this.inventoryContent);
-        scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
-        panel.child(scroll);
+        this.inventoryScroll = UIContainers.<FlowLayout>verticalScroll(
+                Sizing.fill(100), Sizing.fixed(Math.max(40, contentHeight() - 12)),
+                this.inventoryContent);
+        this.inventoryScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+        panel.child(this.inventoryScroll);
         rebuildInventory();
         return panel;
     }
@@ -454,47 +888,46 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         this.slotComponents.clear();
         this.inventoryContent.clearChildren();
         if (this.inventory == null) {
-            this.inventoryContent.child(UIComponents.label(
-                    Component.translatable("gui.bots.inventory_hint").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
+            this.inventoryContent.child(wrappingLabel(
+                    Component.translatable("gui.bots.inventory_hint"), UITheme.TEXT_SECONDARY));
             return;
         }
         String title = Component.translatable("gui.bots.inventory_title", this.inventory.name()).getString();
-        LabelComponent titleLabel = UIComponents.label(Component.literal(title).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
-        titleLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
-        this.inventoryContent.child(titleLabel);
-        this.inventoryContent.child(UIComponents.label(
-                Component.translatable("gui.bots.transfer_hint").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
+        this.inventoryContent.child(truncatedLabel(title, availWidth(), UITheme.ACCENT));
+        this.inventoryContent.child(wrappingLabel(
+                Component.translatable("gui.bots.transfer_hint"), UITheme.TEXT_SECONDARY));
 
         if (!this.inventory.online()) {
-            this.inventoryContent.child(UIComponents.label(
-                    Component.translatable("gui.bots.inventory_offline").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF)))));
+            this.inventoryContent.child(wrappingLabel(
+                    Component.translatable("gui.bots.inventory_offline"), UITheme.WARN_AMBER));
             return;
         }
 
         buildActionControls();
         buildBatchButtons();
 
+        int size = slotSize();
         // Equipment row: head, chest, legs, feet, offhand.
         this.inventoryContent.child(sectionLabel("gui.bots.equipment"));
-        FlowLayout equipment = slotRow();
-        equipment.child(slotComponent(this.inventory.botSlots(), 39, "gui.bots.slot.head", true));
-        equipment.child(slotComponent(this.inventory.botSlots(), 38, "gui.bots.slot.chest", true));
-        equipment.child(slotComponent(this.inventory.botSlots(), 37, "gui.bots.slot.legs", true));
-        equipment.child(slotComponent(this.inventory.botSlots(), 36, "gui.bots.slot.feet", true));
-        equipment.child(slotComponent(this.inventory.botSlots(), 40, "gui.bots.slot.offhand", true));
+        FlowLayout equipment = slotRow(size);
+        equipment.child(slotComponent(this.inventory.botSlots(), 39, "gui.bots.slot.head", true, size));
+        equipment.child(slotComponent(this.inventory.botSlots(), 38, "gui.bots.slot.chest", true, size));
+        equipment.child(slotComponent(this.inventory.botSlots(), 37, "gui.bots.slot.legs", true, size));
+        equipment.child(slotComponent(this.inventory.botSlots(), 36, "gui.bots.slot.feet", true, size));
+        equipment.child(slotComponent(this.inventory.botSlots(), 40, "gui.bots.slot.offhand", true, size));
         this.inventoryContent.child(equipment);
 
         this.inventoryContent.child(sectionLabel("gui.bots.bot_inventory"));
         for (int row = 0; row < 3; row++) {
-            this.inventoryContent.child(gridRow(this.inventory.botSlots(), 9 + row * 9, true));
+            this.inventoryContent.child(gridRow(this.inventory.botSlots(), 9 + row * 9, true, size));
         }
-        this.inventoryContent.child(gridRow(this.inventory.botSlots(), 0, true));
+        this.inventoryContent.child(gridRow(this.inventory.botSlots(), 0, true, size));
 
         this.inventoryContent.child(sectionLabel("gui.bots.your_inventory"));
         for (int row = 0; row < 3; row++) {
-            this.inventoryContent.child(gridRow(this.inventory.playerSlots(), 9 + row * 9, false));
+            this.inventoryContent.child(gridRow(this.inventory.playerSlots(), 9 + row * 9, false, size));
         }
-        this.inventoryContent.child(gridRow(this.inventory.playerSlots(), 0, false));
+        this.inventoryContent.child(gridRow(this.inventory.playerSlots(), 0, false, size));
     }
 
     private void buildBatchButtons() {
@@ -502,10 +935,11 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         // Capture this snapshot: by click time the page may show another
         // bot, and the slot list must belong to the captured botName.
         FakePlayerInventoryPayload snapshot = this.inventory;
+        int buttonW = Math.max(30, Math.min(160, (availWidth() - 3) / 2));
         FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(14));
         row.gap(3);
-        row.child(ScreenUtils.btn(Component.translatable("gui.bots.take_all"),
-                Sizing.content(), Sizing.fixed(13), () -> {
+        row.child(fixedBtn(Component.translatable("gui.bots.take_all"),
+                buttonW, 13, UITheme.TEXT_PRIMARY, () -> {
                     List<Integer> slots = new ArrayList<>();
                     for (FakePlayerInventoryPayload.SlotInfo info : snapshot.botSlots()) {
                         if (!info.isEmpty()) {
@@ -514,8 +948,8 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                     }
                     sendBatch(botName, slots);
                 }));
-        row.child(ScreenUtils.btn(Component.translatable("gui.bots.give_all"),
-                Sizing.content(), Sizing.fixed(13), () -> {
+        row.child(fixedBtn(Component.translatable("gui.bots.give_all"),
+                buttonW, 13, UITheme.TEXT_PRIMARY, () -> {
                     List<Integer> slots = new ArrayList<>();
                     for (FakePlayerInventoryPayload.SlotInfo info : snapshot.playerSlots()) {
                         if (!info.isEmpty()) {
@@ -530,60 +964,72 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private void buildActionControls() {
         String botName = this.inventory.name();
         this.inventoryContent.child(sectionLabel("gui.bots.actions"));
-        FlowLayout row1 = actionRow();
-        row1.child(actionBtn("gui.bots.action.attack_once", () -> sendBotCommand(botName, CMD_ATTACK_ONCE)));
-        row1.child(toggleBtn("gui.bots.action.attack_continuous", this.attackContinuous, () -> {
+        // Nine actions in three equal columns at every width (narrow
+        // included): the column width follows the panel, labels truncate
+        // with the full text on hover, so rows can never overflow.
+        int buttonW = Math.max(30, Math.min(160, (availWidth() - 6) / 3));
+        List<FlowLayout> buttons = new ArrayList<>();
+        buttons.add(actionBtn("gui.bots.action.attack_once", buttonW,
+                () -> sendBotCommand(botName, CMD_ATTACK_ONCE)));
+        buttons.add(toggleBtn("gui.bots.action.attack_continuous", this.attackContinuous, buttonW, () -> {
             this.attackContinuous = !this.attackContinuous;
             sendBotCommand(botName, this.attackContinuous ? CMD_ATTACK_CONTINUOUS : CMD_ATTACK_STOP);
             rebuildInventory();
         }));
-        row1.child(actionBtn("gui.bots.action.use_once", () -> sendBotCommand(botName, CMD_USE_ONCE)));
-        this.inventoryContent.child(row1);
-
-        FlowLayout row2 = actionRow();
-        row2.child(toggleBtn("gui.bots.action.use_continuous", this.useContinuous, () -> {
+        buttons.add(actionBtn("gui.bots.action.use_once", buttonW,
+                () -> sendBotCommand(botName, CMD_USE_ONCE)));
+        buttons.add(toggleBtn("gui.bots.action.use_continuous", this.useContinuous, buttonW, () -> {
             this.useContinuous = !this.useContinuous;
             sendBotCommand(botName, this.useContinuous ? CMD_USE_CONTINUOUS : CMD_USE_STOP);
             rebuildInventory();
         }));
-        row2.child(toggleBtn("gui.bots.action.sneak", this.sneaking, () -> {
+        buttons.add(toggleBtn("gui.bots.action.sneak", this.sneaking, buttonW, () -> {
             this.sneaking = !this.sneaking;
             sendBotCommand(botName, this.sneaking ? CMD_SNEAK : CMD_UNSNEAK);
             rebuildInventory();
         }));
-        row2.child(actionBtn("gui.bots.action.jump", () -> sendBotCommand(botName, CMD_JUMP)));
-        this.inventoryContent.child(row2);
-
-        FlowLayout row3 = actionRow();
-        row3.child(actionBtn("gui.bots.action.drop", () -> sendBotCommand(botName, CMD_DROP)));
-        row3.child(actionBtn("gui.bots.action.swap_hands", () -> sendBotCommand(botName, CMD_SWAP_HANDS)));
-        row3.child(ScreenUtils.btn(Component.translatable("gui.bots.action.stop_all").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), Sizing.content(), Sizing.fixed(13), () -> {
-            this.attackContinuous = false;
-            this.useContinuous = false;
-            this.sneaking = false;
-            sendBotCommand(botName, CMD_STOP_ALL);
-            rebuildInventory();
-        }));
-        this.inventoryContent.child(row3);
+        buttons.add(actionBtn("gui.bots.action.jump", buttonW,
+                () -> sendBotCommand(botName, CMD_JUMP)));
+        buttons.add(actionBtn("gui.bots.action.drop", buttonW,
+                () -> sendBotCommand(botName, CMD_DROP)));
+        buttons.add(actionBtn("gui.bots.action.swap_hands", buttonW,
+                () -> sendBotCommand(botName, CMD_SWAP_HANDS)));
+        buttons.add(fixedBtn(Component.translatable("gui.bots.action.stop_all"),
+                buttonW, 13, UITheme.DANGER, () -> {
+                    this.attackContinuous = false;
+                    this.useContinuous = false;
+                    this.sneaking = false;
+                    sendBotCommand(botName, CMD_STOP_ALL);
+                    rebuildInventory();
+                }));
+        for (int i = 0; i < buttons.size(); i += 3) {
+            FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(14));
+            row.gap(3);
+            for (int j = i; j < Math.min(i + 3, buttons.size()); j++) {
+                row.child(buttons.get(j));
+            }
+            this.inventoryContent.child(row);
+        }
     }
 
-    private FlowLayout actionRow() {
-        FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(14));
-        row.gap(3);
-        return row;
+    private FlowLayout actionBtn(String key, int buttonW, Runnable action) {
+        return fixedBtn(Component.translatable(key), buttonW, 13, UITheme.TEXT_PRIMARY, action);
     }
 
-    private FlowLayout actionBtn(String key, Runnable action) {
-        return ScreenUtils.btn(Component.translatable(key),
-                Sizing.content(), Sizing.fixed(13), action);
-    }
-
-    private FlowLayout toggleBtn(String key, boolean on, Runnable action) {
-        String label = Component.translatable(key).getString() + " "
-                + Component.translatable(on ? "gui.bots.action.on" : "gui.bots.action.off").getString();
-        return ScreenUtils.btn(Component.literal(label)
-                .withStyle(style -> style.withColor(TextColor.fromRgb((on ? UITheme.ACCENT : UITheme.TEXT_MUTED) & 0xFFFFFF))),
-                Sizing.content(), Sizing.fixed(13), action);
+    private FlowLayout toggleBtn(String key, boolean on, int buttonW, Runnable action) {
+        String base = Component.translatable(key).getString();
+        String state = Component.translatable(
+                on ? "gui.bots.action.on" : "gui.bots.action.off").getString();
+        // Keep the on/off marker visible: only the base label truncates.
+        int baseBudget = buttonW - 6 - Minecraft.getInstance().font.width(" " + state);
+        String label = truncate(base, baseBudget) + " " + state;
+        FlowLayout button = ScreenUtils.btn(
+                colored(label, on ? UITheme.ACCENT : UITheme.TEXT_MUTED),
+                Sizing.fixed(buttonW), Sizing.fixed(13), action);
+        if (!label.equals(base + " " + state)) {
+            button.carpetGUI$tooltip(Component.literal(base + " " + state));
+        }
+        return button;
     }
 
     private void sendBotCommand(String botName, int code) {
@@ -591,28 +1037,31 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     private LabelComponent sectionLabel(String key) {
-        LabelComponent label = UIComponents.label(Component.translatable(key).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
+        LabelComponent label = UIComponents.label(colored(
+                truncate(Component.translatable(key).getString(), availWidth()),
+                UITheme.TEXT_SECONDARY));
         label.carpetGUI$margins(Insets.top(4));
         return label;
     }
 
-    private FlowLayout slotRow() {
-        FlowLayout row = UIContainers.horizontalFlow(Sizing.content(), Sizing.fixed(18));
-        row.gap(1);
+    private FlowLayout slotRow(int size) {
+        FlowLayout row = UIContainers.horizontalFlow(Sizing.content(), Sizing.fixed(size));
+        row.gap(slotGap());
         row.horizontalAlignment(HorizontalAlignment.LEFT);
         return row;
     }
 
-    private FlowLayout gridRow(List<FakePlayerInventoryPayload.SlotInfo> slots, int start, boolean botSide) {
-        FlowLayout row = slotRow();
+    private FlowLayout gridRow(List<FakePlayerInventoryPayload.SlotInfo> slots,
+                               int start, boolean botSide, int size) {
+        FlowLayout row = slotRow(size);
         for (int i = 0; i < 9; i++) {
-            row.child(slotComponent(slots, start + i, "", botSide));
+            row.child(slotComponent(slots, start + i, "", botSide, size));
         }
         return row;
     }
 
     private ItemSlotComponent slotComponent(List<FakePlayerInventoryPayload.SlotInfo> slots,
-                                            int slot, String placeholder, boolean botSide) {
+                                            int slot, String placeholder, boolean botSide, int size) {
         FakePlayerInventoryPayload.SlotInfo info = null;
         for (FakePlayerInventoryPayload.SlotInfo candidate : slots) {
             if (candidate.slot() == slot) {
@@ -623,7 +1072,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         if (info == null) {
             info = new FakePlayerInventoryPayload.SlotInfo(slot, "", 0, "");
         }
-        ItemSlotComponent component = new ItemSlotComponent(info, placeholder);
+        ItemSlotComponent component = new ItemSlotComponent(info, placeholder, size);
         final int encoded = botSide ? slot : PLAYER_SLOT_OFFSET + slot;
         final boolean nonempty = !info.isEmpty();
         // Capture the bot this inventory snapshot belongs to. selectedName

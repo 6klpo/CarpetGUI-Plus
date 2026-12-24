@@ -67,30 +67,46 @@ public class SettingsPanel {
       }
 
       int valueWidth = font.width(percent(CarpetGUIConfigManager.MAX_UI_SCALE));
-      int innerWidth = labelWidth + SLIDER_WIDTH + valueWidth + COLUMN_GAP * 2;
-      FlowLayout panel = UIContainers.verticalFlow(Sizing.content(), Sizing.content());
+      // Clamp the panel inside the window: shrink the slider first, then the
+      // label column (its text truncates), so a narrow window / large GUI
+      // scale never pushes the dialog off-screen.
+      int screenW = ScreenUtils.virtualWidth(Minecraft.getInstance().getWindow().getGuiScaledWidth());
+      int maxInner = Math.max(120, Math.min(ScreenUtils.contentWidth(screenW), ScreenUtils.windowWidth(screenW)) - 28);
+      int sliderWidth = SLIDER_WIDTH;
+      if (labelWidth + sliderWidth + valueWidth + COLUMN_GAP * 2 > maxInner) {
+         sliderWidth = Math.max(44, maxInner - labelWidth - valueWidth - COLUMN_GAP * 2);
+      }
+      if (labelWidth + sliderWidth + valueWidth + COLUMN_GAP * 2 > maxInner) {
+         labelWidth = Math.max(36, maxInner - sliderWidth - valueWidth - COLUMN_GAP * 2);
+      }
+      int innerWidth = labelWidth + sliderWidth + valueWidth + COLUMN_GAP * 2;
+      FlowLayout panel = UIContainers.verticalFlow(Sizing.fixed(innerWidth + 12), Sizing.content());
       panel.surface(UITheme.dialog()).alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
       panel.padding(Insets.of(6));
       panel.gap(4);
-      panel.child(UIComponents.label(Component.translatable("gui.settings.title")).color(Color.ofArgb(UITheme.TEXT_PRIMARY)).shadow(true));
+      LabelComponent title = UIComponents.label(Component.literal(ScreenUtils.truncateWithEllipsis(
+            Component.translatable("gui.settings.title").getString(), font, innerWidth)));
+      title.color(Color.ofArgb(UITheme.TEXT_PRIMARY)).shadow(true);
+      title.carpetGUI$tooltip(Component.translatable("gui.settings.title"));
+      panel.child(title);
       Runnable onChanged = () -> {
          ScreenUtils.applyMenuSize(outline);
          onLayoutChanged.run();
       };
       List<Runnable> syncs = new ArrayList();
-      panel.child(sliderRow(labelWidth, valueWidth, "gui.settings.ui_scale", CarpetGUIConfigManager.MIN_UI_SCALE, CarpetGUIConfigManager.MAX_UI_SCALE, () -> CarpetGUIConfigManager.uiScale, CarpetGUIConfigManager::setUiScale, () -> {}, syncs, true));
+      panel.child(sliderRow(labelWidth, sliderWidth, valueWidth, "gui.settings.ui_scale", CarpetGUIConfigManager.MIN_UI_SCALE, CarpetGUIConfigManager.MAX_UI_SCALE, () -> CarpetGUIConfigManager.uiScale, CarpetGUIConfigManager::setUiScale, () -> {}, syncs, true));
       // T9: window mode is a choice, not a slider — players want fullscreen OR
       // centered window, nothing in between. Two presets, click to apply + persist.
       FlowLayout modeRow = UIContainers.horizontalFlow(Sizing.fixed(innerWidth), Sizing.fixed(16));
       modeRow.gap(COLUMN_GAP).horizontalAlignment(HorizontalAlignment.CENTER);
       modeRow.carpetGUI$margins(Insets.top(4));
       int modeBtn = (innerWidth - COLUMN_GAP) / 2;
-      modeRow.child(ScreenUtils.btn(Component.translatable("gui.settings.mode_fullscreen"), Sizing.fixed(modeBtn), Sizing.fill(100), () -> {
+      modeRow.child(ScreenUtils.btn(btnLabel("gui.settings.mode_fullscreen", modeBtn), Sizing.fixed(modeBtn), Sizing.fill(100), () -> {
          CarpetGUIConfigManager.setMenuSize(100, 100);
          syncs.forEach(Runnable::run);
          onChanged.run();
       }));
-      modeRow.child(ScreenUtils.btn(Component.translatable("gui.settings.mode_window"), Sizing.fixed(modeBtn), Sizing.fill(100), () -> {
+      modeRow.child(ScreenUtils.btn(btnLabel("gui.settings.mode_window", modeBtn), Sizing.fixed(modeBtn), Sizing.fill(100), () -> {
          CarpetGUIConfigManager.setMenuSize(72, 70);
          syncs.forEach(Runnable::run);
          onChanged.run();
@@ -100,12 +116,12 @@ public class SettingsPanel {
       FlowLayout buttons = UIContainers.horizontalFlow(Sizing.fixed(innerWidth), Sizing.fixed(16));
       buttons.gap(COLUMN_GAP).horizontalAlignment(HorizontalAlignment.CENTER);
       buttons.carpetGUI$margins(Insets.top(4));
-      buttons.child(ScreenUtils.btn(Component.translatable("gui.settings.reset").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), Sizing.fixed(buttonWidth), Sizing.fill(100), () -> {
+      buttons.child(ScreenUtils.btn(btnLabel("gui.settings.reset", buttonWidth).copy().withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), Sizing.fixed(buttonWidth), Sizing.fill(100), () -> {
          CarpetGUIConfigManager.resetUiConfig();
          syncs.forEach(Runnable::run);
          onChanged.run();
       }));
-      buttons.child(ScreenUtils.btn(Component.translatable("gui.settings.close"), Sizing.fixed(buttonWidth), Sizing.fill(100), SettingsPanel::close));
+      buttons.child(ScreenUtils.btn(btnLabel("gui.settings.close", buttonWidth), Sizing.fixed(buttonWidth), Sizing.fill(100), SettingsPanel::close));
       panel.child(buttons);
       OverlayContainer<FlowLayout> overlay = UIContainers.<FlowLayout>overlay(panel);
       overlay.surface(Surface.flat(UITheme.BG_SCRIM));
@@ -113,17 +129,28 @@ public class SettingsPanel {
       return overlay;
    }
 
-   private static FlowLayout sliderRow(int labelWidth, int valueWidth, String key, int min, int max, IntSupplier getter, IntConsumer setter, Runnable onChanged, List<Runnable> syncs, boolean applyOnRelease) {
+   /** Button label truncated to the button's inner width (full text stays in the tooltip). */
+   private static Component btnLabel(String key, int buttonWidth) {
+      return Component.literal(ScreenUtils.truncateWithEllipsis(
+            Component.translatable(key).getString(), Minecraft.getInstance().font, Math.max(24, buttonWidth - 6)));
+   }
+
+   private static FlowLayout sliderRow(int labelWidth, int sliderWidth, int valueWidth, String key, int min, int max, IntSupplier getter, IntConsumer setter, Runnable onChanged, List<Runnable> syncs, boolean applyOnRelease) {
       FlowLayout row = UIContainers.horizontalFlow(Sizing.content(), Sizing.fixed(14));
       row.verticalAlignment(VerticalAlignment.CENTER);
       row.gap(COLUMN_GAP);
       FlowLayout labelBox = UIContainers.horizontalFlow(Sizing.fixed(labelWidth), Sizing.fill(100));
       labelBox.verticalAlignment(VerticalAlignment.CENTER);
-      labelBox.child(UIComponents.label(Component.translatable(key)).color(Color.ofArgb(UITheme.TEXT_PRIMARY)));
+      LabelComponent rowLabel = UIComponents.label(Component.literal(ScreenUtils.truncateWithEllipsis(
+            Component.translatable(key).getString(), Minecraft.getInstance().font, labelWidth)));
+      rowLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
+      rowLabel.maxWidth(labelWidth);
+      rowLabel.carpetGUI$tooltip(Component.translatable(key));
+      labelBox.child(rowLabel);
       row.child(labelBox);
       LabelComponent valueLabel = UIComponents.label(percent(getter.getAsInt()));
       valueLabel.color(Color.ofArgb(UITheme.ACCENT));
-      SliderComponent slider = UIComponents.slider(Sizing.fixed(SLIDER_WIDTH), min, max, getter.getAsInt());
+      SliderComponent slider = UIComponents.slider(Sizing.fixed(sliderWidth), min, max, getter.getAsInt());
       slider.onChanged((value) -> {
          if (applyOnRelease) {
             valueLabel.text(percent(value));

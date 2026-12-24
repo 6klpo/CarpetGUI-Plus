@@ -1,5 +1,6 @@
 package ml.mypals.carpetgui.ui.base;
 
+import ml.mypals.carpetgui.screen.ScreenUtils;
 import ml.mypals.carpetgui.ui.UI;
 import ml.mypals.carpetgui.ui.core.CursorStyle;
 import ml.mypals.carpetgui.ui.core.OwoUIAdapter;
@@ -46,9 +47,23 @@ public abstract class BaseOwoScreen<R extends ParentUIComponent> extends Screen 
 
    protected abstract void build(R var1);
 
+   /** Layout-space (virtual) screen width; see ScreenUtils.windowWidth. */
+   protected int virtualWidth() {
+      return ScreenUtils.virtualWidth(this.width);
+   }
+
+   /** Layout-space (virtual) screen height; see ScreenUtils.windowHeight. */
+   protected int virtualHeight() {
+      return ScreenUtils.virtualHeight(this.height);
+   }
+
    protected void init() {
       if (!this.invalid) {
          if (this.uiAdapter != null) {
+            // The master window uses a fixed pixel size (clamped), so a
+            // resize must re-apply it before re-layout; a bare fill% used
+            // to track the window automatically but had no size bounds.
+            ScreenUtils.refreshMasterContainer(this.uiAdapter.rootComponent, this.width, this.height);
             this.uiAdapter.moveAndResize(0, 0, this.width, this.height);
          } else {
             try {

@@ -72,6 +72,14 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    private FlowLayout bottomButtonLayout;
    private LabelComponent changesHeaderLabel;
    private TextBoxComponent pushMessageBox;
+   // Responsive layout state (shared ScreenUtils breakpoints).
+   private boolean narrowMode = false;
+   private int sidePanelWidth = 190;
+   private int mainPanelWidth = 400;
+   private int lastAppliedWindowW = -1;
+   private FlowLayout mainPanel;
+   private FlowLayout sidePanel;
+   private ScrollContainer<FlowLayout> timelineScroll;
 
    public RuleStackScreen() {
       this.prefabPanel = RuleStackScreen.PrefabPanel.NONE;
@@ -115,21 +123,127 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    protected void build(FlowLayout root) {
-      ScreenTabBar.build(this.buildMain(root), ScreenTabBar.Tab.STACK);
+      ScreenTabBar.build(this.buildMain(root), ScreenTabBar.Tab.STACK, this::applyPanelWidths);
+   }
+
+   protected void init() {
+      super.init();
+      if (this.mainPanel != null) {
+         this.applyPanelWidths();
+      }
+   }
+
+   private void computePanelWidths() {
+      int windowW = Math.max(240, ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width)));
+      this.narrowMode = ScreenUtils.isNarrow(ScreenUtils.virtualWidth(this.width)) || ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)) <= 0;
+      this.sidePanelWidth = this.narrowMode ? 0 : Math.max(140, ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)));
+      this.mainPanelWidth = this.narrowMode ? windowW : Math.max(220, windowW - this.sidePanelWidth);
+      if (!this.narrowMode && this.mainPanelWidth + this.sidePanelWidth > windowW) {
+         this.sidePanelWidth = Math.max(130, windowW - this.mainPanelWidth);
+      }
+   }
+
+   private int contentHeight() {
+      return Math.max(140, ScreenUtils.contentHeight(ScreenUtils.virtualHeight(this.height)));
+   }
+
+   /** Timeline/prefab column width (full width in narrow single-column mode). */
+   private int sideBudget() {
+      return this.narrowMode ? this.mainPanelWidth : this.sidePanelWidth;
+   }
+
+   /** Inner width of one change/history card. */
+   private int cardWidth() {
+      return Math.max(180, this.mainPanelWidth - 22);
+   }
+
+   private String truncated(String text, int budget) {
+      return ScreenUtils.truncateWithEllipsis(text == null ? "" : text,
+            Minecraft.getInstance().font, Math.max(24, budget));
+   }
+
+   private int narrowStripHeight() {
+      return Math.max(128, Math.min(176, this.contentHeight() * 42 / 100));
+   }
+
+   private int timelineHeight() {
+      if (this.narrowMode) {
+         // Strip: prefab buttons + timeline + push box + bottom buttons.
+         return Math.max(36, this.narrowStripHeight() - 104);
+      }
+      return Math.max(60, this.contentHeight() - 150);
+   }
+
+   /** Re-applies breakpoint widths after the settings slider / a resize. */
+   private void applyPanelWidths() {
+      if (this.mainPanel == null || this.sidePanel == null) {
+         return;
+      }
+      int windowW = ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width));
+      if (windowW == this.lastAppliedWindowW) {
+         return;
+      }
+      this.lastAppliedWindowW = windowW;
+      boolean wasNarrow = this.narrowMode;
+      this.computePanelWidths();
+      this.narrowMode = wasNarrow;
+      if (this.narrowMode) {
+         this.sidePanel.sizing(Sizing.fill(100), Sizing.fixed(this.narrowStripHeight()));
+         this.mainPanel.sizing(Sizing.fill(100),
+               Sizing.fixed(Math.max(100, this.contentHeight() - this.narrowStripHeight())));
+      } else {
+         this.mainPanel.sizing(Sizing.fixed(this.mainPanelWidth), Sizing.fill(100));
+         this.sidePanel.sizing(Sizing.fixed(this.sidePanelWidth), Sizing.fill(100));
+      }
+      if (this.timelineScroll != null) {
+         this.timelineScroll.sizing(Sizing.fill(100), Sizing.fixed(this.timelineHeight()));
+      }
+      this.buildBottomButtons();
+      this.rebuildTimeline();
+      if (this.historyView) {
+         this.showHistory();
+      } else if (this.pendingView) {
+         this.selectPending();
+      } else if (this.selectedLayerId != null && CarpetGUIClient.cachedRuleStackData != null) {
+         for (RuleStackSyncPayload.LayerInfo layer : realLayers(CarpetGUIClient.cachedRuleStackData)) {
+            if (layer.id() == this.selectedLayerId) {
+               this.selectLayer(layer, false);
+               break;
+            }
+         }
+      }
    }
 
    protected FlowLayout buildMain(FlowLayout root) {
       INSTANCE = this;
       Map.Entry<FlowLayout, FlowLayout> master = ScreenUtils.makeMasterContainer(this.width, this.height, root);
-      ((FlowLayout)master.getValue()).child(this.buildLeftPanel());
-      ((FlowLayout)master.getValue()).child(this.buildRightPanel());
+      this.computePanelWidths();
+      this.lastAppliedWindowW = ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width));
+      // Narrow: single column, prefab/timeline controls folded into a strip
+      // on top of the records. Otherwise records + timeline side panel.
+      FlowLayout body = this.narrowMode
+            ? UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(100))
+            : UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(100));
+      FlowLayout left = this.buildLeftPanel();
+      FlowLayout right = this.buildRightPanel();
+      if (this.narrowMode) {
+         body.child(right);
+         body.child(left);
+      } else {
+         body.child(left);
+         body.child(right);
+      }
+      ((FlowLayout)master.getValue()).child(body);
       root.child((UIComponent)master.getKey());
       this.requestSync();
       return (FlowLayout)master.getKey();
    }
 
    private FlowLayout buildLeftPanel() {
-      FlowLayout panel = UIContainers.verticalFlow(Sizing.fill(66), Sizing.content());
+      FlowLayout panel = UIContainers.verticalFlow(
+            this.narrowMode ? Sizing.fill(100) : Sizing.fixed(this.mainPanelWidth),
+            this.narrowMode ? Sizing.fixed(Math.max(100, this.contentHeight() - this.narrowStripHeight())) : Sizing.fill(100));
+      this.mainPanel = panel;
       panel.allowOverflow();
       this.changesLayout = UIContainers.verticalFlow(Sizing.fill(99), Sizing.content());
       ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(100), this.changesLayout);
@@ -141,7 +255,10 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private FlowLayout buildRightPanel() {
-      FlowLayout panel = UIContainers.verticalFlow(Sizing.fill(34), Sizing.fill(100));
+      FlowLayout panel = UIContainers.verticalFlow(
+            this.narrowMode ? Sizing.fill(100) : Sizing.fixed(this.sidePanelWidth),
+            this.narrowMode ? Sizing.fixed(this.narrowStripHeight()) : Sizing.fill(100));
+      this.sidePanel = panel;
       panel.surface(Surface.flat(UITheme.BG_INSET));
       panel.padding(Insets.of(2));
       FlowLayout prefabSection = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
@@ -151,10 +268,19 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       this.prefabNameLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       this.prefabNameLabel.carpetGUI$margins(Insets.bottom(3));
       prefabSection.child(this.prefabNameLabel);
-      FlowLayout prefabBtns = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(5));
+      FlowLayout prefabBtns = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
       prefabBtns.gap(3);
-      prefabBtns.child(ScreenUtils.btn(Component.translatable("gui.rulestack.btn.switch"), Sizing.fill(20), Sizing.fill(100), () -> this.togglePrefabPanel(RuleStackScreen.PrefabPanel.LIST)));
-      prefabBtns.child(ScreenUtils.btn(Component.translatable("gui.rulestack.btn.new_prefab"), Sizing.fill(20), Sizing.fill(100), () -> this.togglePrefabPanel(RuleStackScreen.PrefabPanel.NEW_INPUT)));
+      int prefabBtnBudget = Math.max(36, this.sideBudget() / 2 - 12);
+      FlowLayout switchBtn = ScreenUtils.btn(Component.literal(this.truncated(
+            Component.translatable("gui.rulestack.btn.switch").getString(), prefabBtnBudget)),
+            Sizing.fill(49), Sizing.fill(100), () -> this.togglePrefabPanel(RuleStackScreen.PrefabPanel.LIST));
+      switchBtn.carpetGUI$tooltip(Component.translatable("gui.rulestack.btn.switch"));
+      prefabBtns.child(switchBtn);
+      FlowLayout newPrefabBtn = ScreenUtils.btn(Component.literal(this.truncated(
+            Component.translatable("gui.rulestack.btn.new_prefab").getString(), prefabBtnBudget)),
+            Sizing.fill(49), Sizing.fill(100), () -> this.togglePrefabPanel(RuleStackScreen.PrefabPanel.NEW_INPUT));
+      newPrefabBtn.carpetGUI$tooltip(Component.translatable("gui.rulestack.btn.new_prefab"));
+      prefabBtns.child(newPrefabBtn);
       prefabSection.child(prefabBtns);
       this.prefabDynamic = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
       this.prefabDynamic.carpetGUI$margins(Insets.top(3));
@@ -162,10 +288,10 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       this.prefabDynamic.verticalAlignment(VerticalAlignment.CENTER);
       prefabSection.child(this.prefabDynamic);
       this.timelineLayout = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-      ScrollContainer<FlowLayout> timelineScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(60), this.timelineLayout);
-      timelineScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
-      panel.child(timelineScroll);
-      String hint = Component.translatable("gui.rulestack.message_hint").getString();
+      this.timelineScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fixed(this.timelineHeight()), this.timelineLayout);
+      this.timelineScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+      panel.child(this.timelineScroll);
+      String hint = this.truncated(Component.translatable("gui.rulestack.message_hint").getString(), this.sideBudget() - 16);
       this.pushMessageBox = UIComponents.textBox(Sizing.fill(100));
       this.pushMessageBox.setMaxLength(100);
       this.pushMessageBox.setSuggestion(hint);
@@ -178,7 +304,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       });
       this.pushMessageBox.carpetGUI$margins(Insets.top(4));
       panel.child(this.pushMessageBox);
-      this.bottomButtonLayout = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+      this.bottomButtonLayout = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
       this.bottomButtonLayout.gap(4);
       this.bottomButtonLayout.carpetGUI$margins(Insets.top(2));
       this.bottomButtonLayout.horizontalAlignment(HorizontalAlignment.CENTER);
@@ -190,19 +316,25 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    private void buildBottomButtons() {
       this.bottomButtonLayout.clearChildren();
       Component pushTooltip = this.rebuildPushHint();
-      FlowLayout pushButton = ScreenUtils.btn(Component.translatable("gui.rulestack.btn.push"), Sizing.fill(29), Sizing.fill(100), () -> {
+      // One row of four on a wide side panel, two rows of two when compact
+      // or narrow; labels truncate to their button either way.
+      boolean twoRows = this.sideBudget() < 230;
+      int btnBudget = Math.max(36, (twoRows ? this.sideBudget() / 2 : this.sideBudget() / 4) - 12);
+      Sizing btnW = Sizing.fill(twoRows ? 49 : 24);
+      FlowLayout pushButton = ScreenUtils.btn(Component.literal(this.truncated(
+            Component.translatable("gui.rulestack.btn.push").getString(), btnBudget)), btnW, Sizing.fixed(16), () -> {
          String msg = this.pushMessageBox.getValue().trim();
          String var10001 = msg.isEmpty() ? "" : " " + msg;
          this.sendCmd("rulestack push" + var10001);
          this.pushMessageBox.setValue("");
-         this.pushMessageBox.setSuggestion(Component.translatable("gui.rulestack.message_hint").getString());
+         this.pushMessageBox.setSuggestion(this.truncated(
+               Component.translatable("gui.rulestack.message_hint").getString(), this.sideBudget() - 16));
       });
       if (pushTooltip != null) {
          pushButton.tooltip(pushTooltip);
       }
-
-      this.bottomButtonLayout.child(pushButton);
-      FlowLayout popBtn = ScreenUtils.btn(Component.translatable("gui.rulestack.btn.pop"), Sizing.fill(29), Sizing.fill(100), () -> {
+      FlowLayout popBtn = ScreenUtils.btn(Component.literal(this.truncated(
+            Component.translatable("gui.rulestack.btn.pop").getString(), btnBudget)), btnW, Sizing.fixed(16), () -> {
          boolean selective = !this.selectedForUndo.isEmpty();
          if (selective) {
             this.sendCmd("rulestack undo " + String.join(" ", this.selectedForUndo));
@@ -216,9 +348,30 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          CarpetGUIClientPacketHandler.send(new RequestRuleStackPayload());
       });
       popBtn.tooltip(Component.translatable("gui.rulestack.btn.pop.tip"));
-      this.bottomButtonLayout.child(popBtn);
-      this.bottomButtonLayout.child(ScreenUtils.btn(Component.translatable("gui.rulestack.btn.discard").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))), Sizing.fill(20), Sizing.fill(100), () -> this.sendCmd("rulestack discard")));
-      this.bottomButtonLayout.child(ScreenUtils.btn(Component.translatable("gui.rulestack.btn.export_history"), Sizing.fill(22), Sizing.fill(100), this::exportLayerHistory));
+      FlowLayout discardBtn = ScreenUtils.btn(Component.literal(this.truncated(
+            Component.translatable("gui.rulestack.btn.discard").getString(), btnBudget))
+            .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF))),
+            btnW, Sizing.fixed(16), () -> this.sendCmd("rulestack discard"));
+      FlowLayout exportBtn = ScreenUtils.btn(Component.literal(this.truncated(
+            Component.translatable("gui.rulestack.btn.export_history").getString(), btnBudget)),
+            btnW, Sizing.fixed(16), this::exportLayerHistory);
+      exportBtn.carpetGUI$tooltip(Component.translatable("gui.rulestack.btn.export_history"));
+      FlowLayout row1 = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+      row1.gap(4).horizontalAlignment(HorizontalAlignment.CENTER);
+      row1.child(pushButton);
+      row1.child(popBtn);
+      this.bottomButtonLayout.child(row1);
+      if (twoRows) {
+         FlowLayout row2 = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+         row2.gap(4).horizontalAlignment(HorizontalAlignment.CENTER);
+         row2.carpetGUI$margins(Insets.top(2));
+         row2.child(discardBtn);
+         row2.child(exportBtn);
+         this.bottomButtonLayout.child(row2);
+      } else {
+         row1.child(discardBtn);
+         row1.child(exportBtn);
+      }
    }
 
    private void togglePrefabPanel(PrefabPanel target) {
@@ -249,7 +402,10 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
             row.padding(Insets.of(2, 2, 0, 0));
             row.verticalAlignment(VerticalAlignment.CENTER);
             row.surface(active ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : UITheme.row());
-            LabelComponent lbl = UIComponents.label(Component.literal((active ? "> " : "  ") + name));
+            LabelComponent lbl = UIComponents.label(Component.literal(
+                  this.truncated((active ? "> " : "  ") + name, this.sideBudget() - 20)));
+            lbl.maxWidth(Math.max(48, this.sideBudget() - 20));
+            lbl.carpetGUI$tooltip(Component.literal(name));
             lbl.color(active ? Color.ofArgb(UITheme.ACCENT) : Color.ofArgb(UITheme.TEXT_PRIMARY));
             if (!data.pendingChanges().isEmpty()) {
                row.tooltip(Component.translatable("gui.rulestack.switch_warning"));
@@ -342,12 +498,14 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
    private void fillNewPrefabInput() {
       FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(21));
       row.gap(3);
-      TextBoxComponent nameBox = UIComponents.textBox(Sizing.fill(80));
+      TextBoxComponent nameBox = UIComponents.textBox(Sizing.fill(74));
       nameBox.setMaxLength(256);
       nameBox.setSuggestion("…");
       nameBox.carpetGUI$focusGained().subscribe((FocusGained)(s) -> nameBox.setSuggestion(""));
       row.child(nameBox);
-      FlowLayout newButton = ScreenUtils.btn(Component.translatable("gui.rulegroups.save"), Sizing.fill(18), Sizing.fill(98), () -> {
+      FlowLayout newButton = ScreenUtils.btn(Component.literal(this.truncated(
+            Component.translatable("gui.rulegroups.save").getString(), Math.max(30, this.sideBudget() / 4 - 8))),
+            Sizing.fill(24), Sizing.fill(98), () -> {
          String n = nameBox.getValue().trim();
          if (!n.isEmpty()) {
             this.sendCmd("rulestack prefab create " + n + " " + (ScreenUtils.isKeyDown(342) ? "true" : "false"));
@@ -491,10 +649,13 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
 
       gutter.child(bottomConnector);
       entry.child(gutter);
-      FlowLayout content = UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(100));
+      int nodeBudget = Math.max(60, this.sideBudget() - 30);
+      FlowLayout content = UIContainers.verticalFlow(Sizing.fixed(nodeBudget), Sizing.fill(100));
       content.verticalAlignment(VerticalAlignment.CENTER);
       content.padding(Insets.left(3));
-      LabelComponent lbl = UIComponents.label(label);
+      LabelComponent lbl = UIComponents.label(Component.literal(this.truncated(label.getString(), nodeBudget - 4)));
+      lbl.maxWidth(Math.max(48, nodeBudget - 4));
+      lbl.carpetGUI$tooltip(label);
       if (style == RuleStackScreen.NodeStyle.FUTURE && !selected) {
          lbl.color(Color.ofArgb(UITheme.TEXT_MUTED));
       } else {
@@ -505,7 +666,10 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       if (changeCount > 0 || timestamp != null) {
          String var10000 = changeCount > 0 ? changeCount + " ch" : "";
          String meta = var10000 + (timestamp != null ? (changeCount > 0 ? "  " : "") + ts(timestamp) : "");
-         content.child(UIComponents.label(Component.literal(meta).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF)))));
+         LabelComponent metaLabel = UIComponents.label(Component.literal(this.truncated(meta, nodeBudget - 4))
+               .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))));
+         metaLabel.maxWidth(Math.max(48, nodeBudget - 4));
+         content.child(metaLabel);
       }
 
       entry.child(content);
@@ -613,6 +777,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
             Component.translatable("gui.rulestack.history.all", String.valueOf(total))
                   .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.SUCCESS & 0xFFFFFF))));
       header.carpetGUI$margins(Insets.bottom(3));
+      header.maxWidth(this.cardWidth());
       this.changesLayout.child(header);
       if (total > this.currentHistory.size()) {
          // Server caps the synced tail; persisted history is complete.
@@ -620,11 +785,14 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
                Component.translatable("gui.rulestack.history.truncated",
                      String.valueOf(this.currentHistory.size()), String.valueOf(total)).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))));
          note.carpetGUI$margins(Insets.bottom(3));
+         note.maxWidth(this.cardWidth());
          this.changesLayout.child(note);
       }
       if (this.currentHistory.isEmpty()) {
-         this.changesLayout.child(UIComponents.label(
-               Component.translatable("gui.rulestack.history.empty").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
+         LabelComponent empty = UIComponents.label(
+               Component.translatable("gui.rulestack.history.empty").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
+         empty.maxWidth(this.cardWidth());
+         this.changesLayout.child(empty);
          return;
       }
       this.appendHistoryPage();
@@ -640,7 +808,8 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       if (to < this.currentHistory.size()) {
          int remaining = this.currentHistory.size() - to;
          this.historyMoreButton = ScreenUtils.btn(
-               Component.translatable("gui.rulestack.history.more", String.valueOf(remaining)),
+               Component.literal(this.truncated(Component.translatable(
+                     "gui.rulestack.history.more", String.valueOf(remaining)).getString(), this.cardWidth() - 12)),
                Sizing.fill(100), Sizing.fixed(16), () -> {
                   if (this.historyMoreButton != null) {
                      this.changesLayout.removeChild(this.historyMoreButton);
@@ -674,10 +843,21 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          translatedName = ruleData.localName;
          nameLabel.tooltip(ScreenUtils.buildTooltip(ruleData, ""));
       }
-      nameLabel.child(UIComponents.label(Component.literal(translatedName)
-            .withStyle(style -> style.withColor(TextColor.fromRgb((entry.undone() ? UITheme.TEXT_MUTED : UITheme.TEXT_PRIMARY) & 0xFFFFFF)))));
-      nameLabel.child(UIComponents.label(Component.literal("[" + managerId + "]").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)))));
-      nameLabel.child(UIComponents.label(sourceLabel(entry.source())));
+      // Name truncates to whatever the fixed manager/source/undone tags leave.
+      String managerTag = "[" + this.truncated(managerId, 72) + "]";
+      Component source = sourceLabel(entry.source());
+      int tagsW = Minecraft.getInstance().font.width(managerTag)
+            + Minecraft.getInstance().font.width(source) + 15
+            + (entry.undone() ? Minecraft.getInstance().font.width(
+                  Component.translatable("gui.rulestack.history.undone")) + 5 : 0);
+      LabelComponent histName = UIComponents.label(Component.literal(
+            this.truncated(translatedName, this.cardWidth() - tagsW))
+            .withStyle(style -> style.withColor(TextColor.fromRgb((entry.undone() ? UITheme.TEXT_MUTED : UITheme.TEXT_PRIMARY) & 0xFFFFFF))));
+      histName.maxWidth(Math.max(48, this.cardWidth() - tagsW));
+      histName.carpetGUI$tooltip(Component.literal(translatedName));
+      nameLabel.child(histName);
+      nameLabel.child(UIComponents.label(Component.literal(managerTag).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)))));
+      nameLabel.child(UIComponents.label(source));
       if (entry.undone()) {
          nameLabel.child(UIComponents.label(
                Component.translatable("gui.rulestack.history.undone").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.DANGER & 0xFFFFFF)))));
@@ -694,15 +874,20 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       }
       FlowLayout metaRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
       metaRow.padding(Insets.top(2));
-      metaRow.child(UIComponents.label(Component.literal(meta.toString()).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF)))));
+      LabelComponent metaLabel = UIComponents.label(Component.literal(this.truncated(meta.toString(), this.cardWidth() - 4))
+            .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_MUTED & 0xFFFFFF))));
+      metaLabel.maxWidth(Math.max(60, this.cardWidth() - 4));
+      metaLabel.carpetGUI$tooltip(Component.literal(meta.toString()));
+      metaRow.child(metaLabel);
       card.child(metaRow);
       FlowLayout valRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
       valRow.gap(5);
       valRow.verticalAlignment(VerticalAlignment.CENTER);
       valRow.padding(Insets.top(3));
-      valRow.child(this.valueLabel(c.prevValue(), c.prevIsDefault(), entry.undone() ? UITheme.TEXT_MUTED : UITheme.DANGER));
+      int valBudget = Math.max(40, (this.cardWidth() - 34) / 2);
+      valRow.child(this.valueLabel(c.prevValue(), c.prevIsDefault(), entry.undone() ? UITheme.TEXT_MUTED : UITheme.DANGER, valBudget));
       valRow.child(UIComponents.label(Component.literal("->")));
-      valRow.child(this.valueLabel(c.newValue(), c.newIsDefault(), entry.undone() ? UITheme.TEXT_MUTED : UITheme.SUCCESS));
+      valRow.child(this.valueLabel(c.newValue(), c.newIsDefault(), entry.undone() ? UITheme.TEXT_MUTED : UITheme.SUCCESS, valBudget));
       card.child(valRow);
       return card;
    }
@@ -772,7 +957,9 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       if (this.changesLayout != null) {
          this.changesLayout.clearChildren();
          if (changes.isEmpty()) {
-            this.changesLayout.child(UIComponents.label(Component.translatable("gui.rulestack.no_changes").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF)))));
+            LabelComponent none = UIComponents.label(Component.translatable("gui.rulestack.no_changes").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.TEXT_SECONDARY & 0xFFFFFF))));
+            none.maxWidth(this.cardWidth());
+            this.changesLayout.child(none);
          } else {
             for(RuleStackSyncPayload.ChangeInfo c : changes) {
                this.changesLayout.child(this.changeCard(c));
@@ -802,19 +989,25 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          nameLabel.tooltip(ScreenUtils.buildTooltip(ruleData, ""));
       }
 
-      nameLabel.child(UIComponents.label(Component.literal(translatedName)));
-      nameLabel.child(UIComponents.label(Component.literal("[" + managerId + "]").withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)))));
+      String managerTag = "[" + this.truncated(managerId, 72) + "]";
+      int nameBudget = Math.max(48, this.cardWidth() - Minecraft.getInstance().font.width(managerTag) - 10);
+      LabelComponent changeName = UIComponents.label(Component.literal(this.truncated(translatedName, nameBudget)));
+      changeName.maxWidth(nameBudget);
+      changeName.carpetGUI$tooltip(Component.literal(translatedName));
+      nameLabel.child(changeName);
+      nameLabel.child(UIComponents.label(Component.literal(managerTag).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF)))));
       card.child(nameLabel);
       FlowLayout valRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
       valRow.gap(5);
       valRow.verticalAlignment(VerticalAlignment.CENTER);
       valRow.padding(Insets.top(3));
-      valRow.child(this.valueLabel(c.prevValue(), c.prevIsDefault(), UITheme.DANGER));
-      valRow.child(UIComponents.label(Component.literal("->")));
-      valRow.child(this.valueLabel(c.newValue(), c.newIsDefault(), UITheme.SUCCESS));
-      // T18-v2: selective rollback — pending cards get a checkbox; the bottom-right
-      // button undoes exactly the checked ones. Committed history stays read-only.
+      // T18-v2: selective rollback — pending cards get a fixed-size checkbox
+      // at the end of the value row; values truncate around it.
       boolean isPending = this.pendingView && this.pendingRuleKeys.contains(c.ruleKey() == null ? "" : c.ruleKey());
+      int valBudget = Math.max(36, (this.cardWidth() - 34 - (isPending ? 24 : 0)) / 2);
+      valRow.child(this.valueLabel(c.prevValue(), c.prevIsDefault(), UITheme.DANGER, valBudget));
+      valRow.child(UIComponents.label(Component.literal("->")));
+      valRow.child(this.valueLabel(c.newValue(), c.newIsDefault(), UITheme.SUCCESS, valBudget));
       if (isPending) {
          final String key = c.ruleKey();
          boolean checked = this.selectedForUndo.contains(key);
@@ -825,6 +1018,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
          check.horizontalAlignment(HorizontalAlignment.CENTER);
          check.child(UIComponents.label(Component.literal(checked ? "✔" : "")).color(Color.ofArgb(UITheme.ACCENT)));
          check.carpetGUI$cursorStyle(CursorStyle.HAND);
+         check.carpetGUI$tooltip(Component.translatable("gui.rulestack.btn.pop.tip"));
          check.carpetGUI$mouseDown().subscribe((MouseDown)(ev3, btn3) -> {
             if (this.selectedForUndo.contains(key)) {
                this.selectedForUndo.remove(key);
@@ -834,7 +1028,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
             this.refreshCardCheck(key);
             return true;
          });
-         card.child(check);
+         valRow.child(check);
       }
       card.child(valRow);
       return card;
@@ -852,21 +1046,30 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       }
    }
 
-   private LabelComponent valueLabel(String val, boolean isDefault, int color) {
-      MutableComponent comp = Component.literal(val)
+   private LabelComponent valueLabel(String val, boolean isDefault, int color, int budget) {
+      String marker = isDefault
+            ? Component.translatable("commands.rulestack.change.default_marker").getString() : "";
+      int markerW = marker.isEmpty() ? 0 : Minecraft.getInstance().font.width(marker);
+      MutableComponent comp = Component.literal(this.truncated(val, Math.max(24, budget - markerW)))
             .withStyle(style -> style.withColor(TextColor.fromRgb(color & 0xFFFFFF)));
       if (isDefault) {
-         comp.append(Component.translatable("commands.rulestack.change.default_marker"));
+         comp.append(Component.literal(marker));
       }
-
-      return UIComponents.label(comp);
+      LabelComponent label = UIComponents.label(comp);
+      label.maxWidth(Math.max(36, budget));
+      label.carpetGUI$tooltip(Component.literal(val == null ? "" : val));
+      return label;
    }
 
    public void onSync() {
       RuleStackData data = CarpetGUIClient.cachedRuleStackData;
       if (this.prefabNameLabel != null) {
          String name = data != null ? data.activePrefabName() : "…";
-         this.prefabNameLabel.text(Component.translatable("gui.rulestack.prefab", new Object[]{name}).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))));
+         String full = Component.translatable("gui.rulestack.prefab", new Object[]{name}).getString();
+         this.prefabNameLabel.text(Component.literal(this.truncated(full, this.sideBudget() - 10))
+               .withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.WARN_AMBER & 0xFFFFFF))));
+         this.prefabNameLabel.maxWidth(Math.max(60, this.sideBudget() - 10));
+         this.prefabNameLabel.carpetGUI$tooltip(Component.literal(full));
       }
 
       if (this.prefabPanel == RuleStackScreen.PrefabPanel.LIST) {

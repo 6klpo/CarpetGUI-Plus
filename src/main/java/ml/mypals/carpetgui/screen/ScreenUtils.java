@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import ml.mypals.carpetgui.network.RuleData;
 import ml.mypals.carpetgui.screen.ruleGroup.RuleGroupLoader;
@@ -21,6 +22,7 @@ import ml.mypals.carpetgui.ui.core.Color;
 import ml.mypals.carpetgui.ui.core.CursorStyle;
 import ml.mypals.carpetgui.ui.core.HorizontalAlignment;
 import ml.mypals.carpetgui.ui.core.Insets;
+import ml.mypals.carpetgui.ui.core.ParentUIComponent;
 import ml.mypals.carpetgui.ui.core.Sizing;
 import ml.mypals.carpetgui.ui.core.Surface;
 import ml.mypals.carpetgui.ui.core.VerticalAlignment;
@@ -91,22 +93,210 @@ public class ScreenUtils {
       return wrapper;
    }
 
+   // ------------------------------------------------------------------
+   // Adaptive window sizing (shared API).
+   //
+   // All screenW/screenH parameters below are LAYOUT (virtual) pixels:
+   // the space the UI tree is inflated with, i.e. the GUI-scaled screen
+   // size divided by the uiScale factor (see OwoUIAdapter). Callers that
+   // only have Screen.width/height must convert first with
+   // virtualWidth/virtualHeight, or every breakpoint and fixed size will
+   // be off by the uiScale factor. makeMasterContainer and
+   // refreshMasterContainer take raw Screen.width/height and convert
+   // internally, matching their existing call sites.
+   // ------------------------------------------------------------------
+
+   /** Smallest master-window width in layout pixels. */
+   public static final int WINDOW_MIN_WIDTH = 300;
+   /** Largest master-window width in layout pixels. */
+   public static final int WINDOW_MAX_WIDTH = 980;
+   /** Smallest master-window height in layout pixels. */
+   public static final int WINDOW_MIN_HEIGHT = 200;
+   /** Largest master-window height in layout pixels. */
+   public static final int WINDOW_MAX_HEIGHT = 640;
+   /** Total screen margin kept around the master window (4px per side). */
+   public static final int WINDOW_SCREEN_INSET = 8;
+   /** windowWidth below this is the single-column (narrow) layout. */
+   public static final int NARROW_WINDOW_WIDTH = 560;
+   /** windowWidth below this is the compact layout. */
+   public static final int COMPACT_WINDOW_WIDTH = 760;
+   /** Horizontal padding reserved inside the master window. */
+   public static final int CONTENT_HORIZONTAL_PADDING = 24;
+   /**
+    * Share of the master-window height reserved for the tab bar that
+    * ScreenTabBar inserts as outline child 0 (Sizing.fill(7)). The content
+    * area takes the exact remainder, so tab bar + content == window height
+    * with no rounding gap. If the tab bar height ever changes, change this
+    * with it.
+    */
+   public static final int TAB_BAR_HEIGHT_PERCENT = 7;
+
+   /** Outline -> content, so resize/menu changes can re-apply fixed sizes. */
+   private static final Map<FlowLayout, FlowLayout> MASTER_CONTENT = new WeakHashMap<>();
+
+   /** Converts a GUI-scaled screen width to layout (virtual) pixels. */
+   public static int virtualWidth(int screenW) {
+      return Math.max(0, Math.round((float)screenW * 100.0F / (float)Math.max(1, CarpetGUIConfigManager.uiScale)));
+   }
+
+   /** Converts a GUI-scaled screen height to layout (virtual) pixels. */
+   public static int virtualHeight(int screenH) {
+      return Math.max(0, Math.round((float)screenH * 100.0F / (float)Math.max(1, CarpetGUIConfigManager.uiScale)));
+   }
+
+   /**
+    * Master-window width for a layout-space screen width: menuWidth% of the
+    * screen, clamped to [min(300, screenW-8), min(980, screenW-8)]. Below
+    * 340px the window simply takes screenW-8 (near-fullscreen) instead of
+    * squeezing a percentage of an already tiny screen.
+    */
+   public static int windowWidth(int screenW) {
+      int available = Math.max(0, screenW - WINDOW_SCREEN_INSET);
+      if (screenW < WINDOW_MIN_WIDTH + 40) {
+         return available;
+      }
+      int desired = Math.round((float)screenW * (float)CarpetGUIConfigManager.menuWidth / 100.0F);
+      int lo = Math.min(WINDOW_MIN_WIDTH, available);
+      int hi = Math.min(WINDOW_MAX_WIDTH, available);
+      return Math.max(lo, Math.min(hi, desired));
+   }
+
+   /**
+    * Master-window height for a layout-space screen height: menuHeight% of
+    * the screen, clamped to [min(200, screenH-8), min(640, screenH-8)].
+    * (No near-fullscreen special case: the clamp interval already collapses
+    * to screenH-8 once screenH-8 drops below 200.)
+    */
+   public static int windowHeight(int screenH) {
+      int available = Math.max(0, screenH - WINDOW_SCREEN_INSET);
+      int desired = Math.round((float)screenH * (float)CarpetGUIConfigManager.menuHeight / 100.0F);
+      int lo = Math.min(WINDOW_MIN_HEIGHT, available);
+      int hi = Math.min(WINDOW_MAX_HEIGHT, available);
+      return Math.max(lo, Math.min(hi, desired));
+   }
+
+   /** True when the master window is too narrow for a side panel. */
+   public static boolean isNarrow(int screenW) {
+      return windowWidth(screenW) < NARROW_WINDOW_WIDTH;
+   }
+
+   /** True when the master window should use compact panel widths. */
+   public static boolean isCompact(int screenW) {
+      return windowWidth(screenW) < COMPACT_WINDOW_WIDTH;
+   }
+
+   /**
+    * Width for a page's left/side panel.
+    *
+    * <p><b>0 means single-column</b>: in the narrow layout there is no side
+    * panel, and the page must stack its panels vertically (or hide the side
+    * panel behind a toggle) instead of mounting a 0px panel. Compact layout
+    * gets a fixed 150px panel; the regular layout gets 28% of the window
+    * clamped to [170, 260].
+    */
+   public static int leftPanelWidth(int screenW) {
+      if (isNarrow(screenW)) {
+         return 0;
+      }
+      if (isCompact(screenW)) {
+         return 150;
+      }
+      int desired = Math.round((float)windowWidth(screenW) * 0.28F);
+      return Math.max(170, Math.min(260, desired));
+   }
+
+   /** Usable content width inside the master window (window minus padding). */
+   public static int contentWidth(int screenW) {
+      return Math.max(0, windowWidth(screenW) - CONTENT_HORIZONTAL_PADDING);
+   }
+
+   /** Tab-bar height inside a master window of the given layout height. */
+   public static int tabBarHeight(int screenH) {
+      return Math.round((float)windowHeight(screenH) * (float)TAB_BAR_HEIGHT_PERCENT / 100.0F);
+   }
+
+   /** Content-area height: the master window minus the tab-bar strip. */
+   public static int contentHeight(int screenH) {
+      return Math.max(0, windowHeight(screenH) - tabBarHeight(screenH));
+   }
+
+   /**
+    * Builds the centered master window (outline) and its content row.
+    * {@code w}/{@code h} are the raw Screen.width/height; they are converted
+    * to layout pixels here. The outline gets a fixed pixel size from
+    * {@link #windowWidth}/{@link #windowHeight} (not a bare fill%, which had
+    * no pixel floor/ceiling and squeezed or stretched without bound), and
+    * the content row fills the height remaining under the tab bar. Because
+    * the size is fixed, it is re-applied on window resize by
+    * {@link #refreshMasterContainer} (called from BaseOwoScreen.init) and on
+    * menu-size/uiScale changes by {@link #applyMenuSize}.
+    */
    public static Map.Entry<FlowLayout, FlowLayout> makeMasterContainer(int w, int h, FlowLayout root) {
-      FlowLayout outline = UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(100));
-      applyMenuSize(outline);
+      int screenW = virtualWidth(w);
+      int screenH = virtualHeight(h);
+      FlowLayout outline = UIContainers.verticalFlow(
+         Sizing.fixed(windowWidth(screenW)), Sizing.fixed(windowHeight(screenH)));
       outline.surface(UITheme.window());
-      FlowLayout content = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(93));
+      FlowLayout content = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(contentHeight(screenH)));
       outline.padding(Insets.none());
       root.padding(Insets.none());
       root.horizontalAlignment(HorizontalAlignment.CENTER);
       root.verticalAlignment(VerticalAlignment.CENTER);
       root.surface(UITheme.screenVeil());
       outline.child(content);
+      synchronized (MASTER_CONTENT) {
+         MASTER_CONTENT.put(outline, content);
+      }
       return Map.entry(outline, content);
    }
 
+   private static void applyMasterSize(FlowLayout outline, int screenW, int screenH) {
+      outline.sizing(Sizing.fixed(windowWidth(screenW)), Sizing.fixed(windowHeight(screenH)));
+      FlowLayout content;
+      synchronized (MASTER_CONTENT) {
+         content = MASTER_CONTENT.get(outline);
+      }
+      if (content != null) {
+         content.sizing(Sizing.fill(100), Sizing.fixed(contentHeight(screenH)));
+      }
+   }
+
+   /**
+    * Re-applies the fixed master-window size after a menu-size or uiScale
+    * change (SettingsPanel). Reads the current GUI-scaled window size and
+    * converts it to layout pixels; a no-op before the client window exists.
+    */
    public static void applyMenuSize(FlowLayout outline) {
-      outline.sizing(Sizing.fill(CarpetGUIConfigManager.menuWidth), Sizing.fill(CarpetGUIConfigManager.menuHeight));
+      if (outline == null || Minecraft.getInstance() == null || Minecraft.getInstance().getWindow() == null) {
+         return;
+      }
+      int screenW = virtualWidth(Minecraft.getInstance().getWindow().getGuiScaledWidth());
+      int screenH = virtualHeight(Minecraft.getInstance().getWindow().getGuiScaledHeight());
+      applyMasterSize(outline, screenW, screenH);
+   }
+
+   /**
+    * Re-applies the fixed master-window size for the outline mounted under
+    * {@code root} after a window resize. {@code w}/{@code h} are the raw
+    * Screen.width/height. No-op when the root holds no master container.
+    */
+   public static void refreshMasterContainer(ParentUIComponent root, int w, int h) {
+      if (root == null) {
+         return;
+      }
+      int screenW = virtualWidth(w);
+      int screenH = virtualHeight(h);
+      for (ml.mypals.carpetgui.ui.core.UIComponent child : root.children()) {
+         if (child instanceof FlowLayout outline) {
+            boolean registered;
+            synchronized (MASTER_CONTENT) {
+               registered = MASTER_CONTENT.containsKey(outline);
+            }
+            if (registered) {
+               applyMasterSize(outline, screenW, screenH);
+            }
+         }
+      }
    }
 
    public static Identifier rl(String path) {
@@ -125,15 +315,23 @@ public class ScreenUtils {
    }
 
    public static DialogResult createSaveGroupDialog(Consumer<String> saveAction, Consumer<String> cancelAction) {
-      FlowLayout saveDialog = UIContainers.verticalFlow(Sizing.fixed(200), Sizing.content());
+      // Dialog follows the master window: 200px normally, never wider than
+      // the content area on narrow screens / large GUI scales.
+      int dialogWidth = 200;
+      if (Minecraft.getInstance() != null && Minecraft.getInstance().getWindow() != null) {
+         int screenW = virtualWidth(Minecraft.getInstance().getWindow().getGuiScaledWidth());
+         dialogWidth = Math.max(0, Math.min(200, contentWidth(screenW)));
+      }
+      FlowLayout saveDialog = UIContainers.verticalFlow(Sizing.fixed(dialogWidth), Sizing.content());
       saveDialog.surface(UITheme.dialog()).alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
-      saveDialog.child(UIComponents.label(Component.translatable("gui.rulegroups.save_group")).color(Color.ofArgb(UITheme.TEXT_PRIMARY)).shadow(true));
+      saveDialog.child(UIComponents.label(Component.translatable("gui.rulegroups.save_group")).color(Color.ofArgb(UITheme.TEXT_PRIMARY)).shadow(true).truncate(true).maxWidth(Math.max(1, dialogWidth - 10)));
       TextBoxComponent nameBox = UIComponents.textBox(Sizing.fill(70));
       nameBox.setMaxLength(64);
       nameBox.text("modified_" + System.currentTimeMillis());
       saveDialog.child(nameBox);
       LabelComponent errorLabel = UIComponents.label(Component.literal(""));
       errorLabel.color(Color.ofArgb(0xFFFF5555));
+      errorLabel.truncate(true).maxWidth(Math.max(1, dialogWidth - 10));
       saveDialog.child(errorLabel);
       FlowLayout buttons = UIContainers.horizontalFlow(Sizing.fill(80), Sizing.fixed(26));
       buttons.gap(8).horizontalAlignment(HorizontalAlignment.CENTER);
@@ -206,7 +404,9 @@ public class ScreenUtils {
       b.horizontalAlignment(HorizontalAlignment.CENTER);
       b.carpetGUI$cursorStyle(CursorStyle.HAND);
       b.padding(Insets.of(0, 0, 2, 2));
-      b.child(UIComponents.label(label).color(Color.ofArgb(UITheme.TEXT_PRIMARY)));
+      // Button captions stay on one line and ellipsize when FlowLayout
+      // shrinks the button in a narrow row, instead of wrapping/clipping.
+      b.child(UIComponents.label(label).color(Color.ofArgb(UITheme.TEXT_PRIMARY)).truncate(true));
       b.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> b.surface(UITheme.rowHover()));
       b.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> b.surface(UITheme.rowHover()));
       b.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {

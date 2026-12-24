@@ -102,6 +102,15 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    private final Map<RuleData, String> searchIndex = new IdentityHashMap();
    private final Map<String, FlowLayout> categoryRows = new HashMap();
    private final Map<String, LabelComponent> categoryMarks = new HashMap();
+   private final Map<UIComponent, Integer> categoryRowWidths = new HashMap();
+   // Responsive layout state, recomputed from the shared ScreenUtils breakpoints.
+   private boolean narrowMode = false;
+   private int sidePanelWidth = 170;
+   private int mainPanelWidth = 400;
+   private int searchHistoryHeight = 20;
+   private int lastAppliedWindowW = -1;
+   private String lastFilterQuery = "";
+   private int lastFilterCount = 0;
 
    public RulesEditScreen(boolean instantAffect) {
       this.instantAffect = instantAffect;
@@ -122,6 +131,9 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
 
    protected void init() {
       super.init();
+      if (this.leftPanel != null) {
+         this.applyPanelWidths();
+      }
       if (this.uiAdapter != null && this.searchBox != null) {
          FocusHandler focusHandler = this.uiAdapter.rootComponent.carpetGUI$focusHandler();
          if (focusHandler != null && focusHandler.focused() == null) {
@@ -138,6 +150,36 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       }
    }
 
+   /** Recomputes panel widths from the shared breakpoints (narrow = single column). */
+   private void computePanelWidths() {
+      int windowW = Math.max(240, ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width)));
+      this.narrowMode = ScreenUtils.isNarrow(ScreenUtils.virtualWidth(this.width)) || ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)) <= 0;
+      this.sidePanelWidth = this.narrowMode ? 0 : Math.max(120, ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)));
+      this.mainPanelWidth = this.narrowMode ? windowW : Math.max(220, windowW - this.sidePanelWidth);
+      if (!this.narrowMode && this.mainPanelWidth + this.sidePanelWidth > windowW) {
+         this.sidePanelWidth = Math.max(110, windowW - this.mainPanelWidth);
+      }
+   }
+
+   private int contentHeight() {
+      return Math.max(140, ScreenUtils.contentHeight(ScreenUtils.virtualHeight(this.height)));
+   }
+
+   /** Width of the category column (full width in narrow single-column mode). */
+   private int sideBudget() {
+      return this.narrowMode ? this.mainPanelWidth : this.sidePanelWidth;
+   }
+
+   private String truncated(String text, int budget) {
+      return ScreenUtils.truncateWithEllipsis(text == null ? "" : text,
+            Minecraft.getInstance().font, Math.max(24, budget));
+   }
+
+   private int rulesScrollHeight() {
+      int panelH = this.narrowMode ? this.contentHeight() - 117 : this.contentHeight();
+      return Math.max(60, panelH - 10 - 22 - this.searchHistoryHeight);
+   }
+
    protected FlowLayout buildMain(FlowLayout root) {
       Map.Entry<FlowLayout, FlowLayout> master = ScreenUtils.makeMasterContainer(this.width, this.height, root);
       ScreenUtils.DialogResult dialogResult = ScreenUtils.createSaveGroupDialog(this::saveModifiedRulesAsGroup, (ingnored) -> {
@@ -150,9 +192,13 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       });
       this.saveDialog = dialogResult.dialog();
       this.dialogOverlay = dialogResult.overlay();
-      this.leftPanel = UIContainers.verticalFlow(Sizing.fill(100 - CarpetGUIConfigManager.categoryPanelWidth), Sizing.fill(100));
+      this.computePanelWidths();
+      this.lastAppliedWindowW = ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width));
+      this.leftPanel = UIContainers.verticalFlow(
+            this.narrowMode ? Sizing.fill(100) : Sizing.fixed(this.mainPanelWidth),
+            this.narrowMode ? Sizing.fixed(Math.max(120, this.contentHeight() - 117)) : Sizing.fill(100));
       leftPanel.padding(Insets.of(5));
-      FlowLayout searchRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(10));
+      FlowLayout searchRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
       searchRow.verticalAlignment(VerticalAlignment.CENTER);
       searchRow.padding(Insets.of(2, 2, 4, 4));
       searchRow.surface(UITheme.inset());
@@ -160,9 +206,9 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       searchIcon.sizing(Sizing.fixed(10), Sizing.fixed(11));
       searchIcon.carpetGUI$margins(Insets.of(0, 0, 2, 0));
       searchRow.child(searchIcon);
-      // FILL sizing resolves against the row's full child space, so icon (fixed 10px) +
-      // textbox (fill(100)) overflowed the row by ~12px. Reserve room for icon + gap.
-      this.searchBox = UIComponents.textBox(Sizing.fill(97));
+      // Fixed width reserving room for the icon + paddings, so the box always
+      // fits its row at any window width (recomputed in applyPanelWidths).
+      this.searchBox = UIComponents.textBox(Sizing.fixed(Math.max(80, this.mainPanelWidth - 38)));
       this.searchBox.setMaxLength(100);
       this.searchBox.onChanged().subscribe(this::onSearch);
       this.searchBox.carpetGUI$focusGained().subscribe((FocusGained)(source) -> this.onSearch(this.searchBox.getValue()));
@@ -172,18 +218,21 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.searchBox.carpetGUI$focusLost().subscribe((FocusLost)() -> this.commitSearchHistory());
       searchRow.child(this.searchBox);
       leftPanel.child(searchRow);
-      this.searchHistoryRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+      this.searchHistoryRow = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
       this.searchHistoryRow.verticalAlignment(VerticalAlignment.CENTER);
       this.searchHistoryRow.padding(Insets.of(2, 2, 4, 4));
       leftPanel.child(this.searchHistoryRow);
       this.rebuildSearchHistory();
       this.rulesListLayout = UIContainers.verticalFlow(Sizing.fill(99), Sizing.content());
-      this.rulesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(82), this.rulesListLayout);
+      this.rulesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fixed(this.rulesScrollHeight()), this.rulesListLayout);
       this.rulesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
       this.rulesListLayout.cullOutside(this.rulesScroll);
       leftPanel.child(this.rulesScroll);
-      // Panel width follows its content (longest category name) instead of a fixed percent.
-      this.rightPanel = UIContainers.verticalFlow(Sizing.content(8), Sizing.fill(100));
+      // Category side panel: fixed breakpoint width (compact 150, regular
+      // 170-260); in narrow mode it becomes the full-width strip on top.
+      this.rightPanel = UIContainers.verticalFlow(
+            this.narrowMode ? Sizing.fill(100) : Sizing.fixed(this.sidePanelWidth),
+            this.narrowMode ? Sizing.content() : Sizing.fill(100));
       rightPanel.padding(Insets.of(5));
       this.currentCategoryLabel = UIComponents.label(Component.literal(""));
       this.currentCategoryLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
@@ -192,7 +241,9 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.translationHintLabel = UIComponents.label(Component.literal(""));
       this.translationHintLabel.color(Color.ofArgb(UITheme.WARN_AMBER));
       this.translationHintLabel.carpetGUI$margins(Insets.of(0, 6, 2, 0));
-      rightPanel.child(this.translationHintLabel);
+      if (!this.narrowMode) {
+         rightPanel.child(this.translationHintLabel);
+      }
       this.categoriesListLayout = UIContainers.verticalFlow(Sizing.fill(98), Sizing.content());
       // Tab strip: functions / gameplay / managers (one page at a time instead of one long list).
       FlowLayout tabStrip = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
@@ -204,19 +255,40 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       tabStrip.child(this.tabGameplay);
       tabStrip.child(this.tabManagers);
       rightPanel.child(tabStrip);
-      this.categoriesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(100), this.categoriesListLayout);
+      this.categoriesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100),
+            this.narrowMode ? Sizing.fixed(44) : Sizing.fixed(Math.max(60, this.contentHeight() - 92)),
+            this.categoriesListLayout);
       this.categoriesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
       this.categoriesScroll.surface(UITheme.inset());
       this.categoriesScroll.scrollbarThiccness(10);
       rightPanel.child(this.categoriesScroll);
       FlowLayout exportBar = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
       exportBar.padding(Insets.of(4, 4, 2, 2));
-      exportBar.child(ScreenUtils.btn(Component.translatable("gui.category.export"), Sizing.fill(50), Sizing.content(), this::exportModifiedRules));
-      exportBar.child(ScreenUtils.btn(Component.translatable("gui.rulegroups.file"), Sizing.fill(50), Sizing.content(), () ->
-              ScreenUtils.openFolder(RuleGroupLoader.GROUPS_DIR)));
+      int exportBtnBudget = Math.max(36, this.sideBudget() / 2 - 10);
+      FlowLayout exportBtn = ScreenUtils.btn(Component.literal(this.truncated(
+            Component.translatable("gui.category.export").getString(), exportBtnBudget)),
+            Sizing.fill(49), Sizing.content(), this::exportModifiedRules);
+      exportBtn.carpetGUI$tooltip(Component.translatable("gui.category.export"));
+      exportBar.child(exportBtn);
+      FlowLayout fileBtn = ScreenUtils.btn(Component.literal(this.truncated(
+            Component.translatable("gui.rulegroups.file").getString(), exportBtnBudget)),
+            Sizing.fill(49), Sizing.content(), () -> ScreenUtils.openFolder(RuleGroupLoader.GROUPS_DIR));
+      fileBtn.carpetGUI$tooltip(Component.translatable("gui.rulegroups.file"));
+      exportBar.child(fileBtn);
       rightPanel.child(exportBar);
-      ((FlowLayout)master.getValue()).child(leftPanel);
-      ((FlowLayout)master.getValue()).child(rightPanel);
+      // Narrow: single column, category strip folded on top of the rule list.
+      // Otherwise: rule list + category side panel side by side.
+      FlowLayout body = this.narrowMode
+            ? UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(100))
+            : UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fill(100));
+      if (this.narrowMode) {
+         body.child(rightPanel);
+         body.child(leftPanel);
+      } else {
+         body.child(leftPanel);
+         body.child(rightPanel);
+      }
+      ((FlowLayout)master.getValue()).child(body);
       root.child((UIComponent)master.getKey());
       this.rebuildCategoriesList();
       this.remountRules(false);
@@ -388,54 +460,87 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
               && this.uiAdapter.rootComponent.carpetGUI$focusHandler().focused() == this.searchBox;
    }
 
-   /** Rebuilds the search-history chip row under the search box (click a chip to refill). */
+   /**
+    * Rebuilds the search-history chips under the search box (click a chip to
+    * refill). Chips are packed into lines by measured width so the row wraps
+    * instead of overflowing on narrow windows.
+    */
    private void rebuildSearchHistory() {
       if (this.searchHistoryRow == null) {
          return;
       }
       this.searchHistoryRow.clearChildren();
+      // The row container is vertical in effect: rebuild as stacked lines.
+      List<UIComponent> items = new ArrayList<>();
+      List<Integer> widths = new ArrayList<>();
       LabelComponent title = UIComponents.label(Component.translatable("gui.search.history"));
       title.color(Color.ofArgb(UITheme.TEXT_SECONDARY));
-      title.carpetGUI$margins(Insets.of(0, 0, 0, 4));
-      this.searchHistoryRow.child(title);
+      items.add(title);
+      widths.add(Minecraft.getInstance().font.width(Component.translatable("gui.search.history")) + 4);
       List<String> history = CarpetGUIConfigManager.readSearchHistory();
       if (history.isEmpty()) {
          LabelComponent empty = UIComponents.label(Component.translatable("gui.search.history.empty"));
          empty.color(Color.ofArgb(UITheme.TEXT_MUTED));
-         this.searchHistoryRow.child(empty);
-         return;
-      }
-      int shown = 0;
-      for (String term : history) {
-         if (++shown > 5) {
-            break;
+         items.add(empty);
+         widths.add(Minecraft.getInstance().font.width(Component.translatable("gui.search.history.empty")) + 4);
+      } else {
+         int shown = 0;
+         for (String term : history) {
+            if (++shown > 5) {
+               break;
+            }
+            items.add(this.buildSearchHistoryChip(term));
+            String display = term.length() > 14 ? term.substring(0, 14) + "…" : term;
+            widths.add(Minecraft.getInstance().font.width(display) + 14);
          }
-         this.searchHistoryRow.child(this.buildSearchHistoryChip(term));
+         FlowLayout clear = UIContainers.horizontalFlow(Sizing.content(), Sizing.content());
+         clear.padding(Insets.of(2, 2, 5, 5));
+         clear.verticalAlignment(VerticalAlignment.CENTER);
+         clear.carpetGUI$cursorStyle(CursorStyle.HAND);
+         LabelComponent clearLabel = UIComponents.label(Component.translatable("gui.search.history.clear"));
+         clearLabel.color(Color.ofArgb(UITheme.DANGER));
+         clear.child(clearLabel);
+         clear.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
+            CarpetGUIConfigManager.clearSearchHistory();
+            // Remember the text still in the box as "already recorded" so the
+            // next commit point (focus lost / screen close) does not instantly
+            // re-add the very history the user just cleared.
+            this.lastRecordedQuery = this.searchBox == null ? "" : this.searchBox.getValue();
+            this.rebuildSearchHistory();
+            return true;
+         });
+         items.add(clear);
+         widths.add(Minecraft.getInstance().font.width(Component.translatable("gui.search.history.clear")) + 14);
       }
-      FlowLayout clear = UIContainers.horizontalFlow(Sizing.content(), Sizing.content());
-      clear.padding(Insets.of(2, 2, 5, 5));
-      clear.carpetGUI$margins(Insets.of(0, 0, 0, 4));
-      clear.verticalAlignment(VerticalAlignment.CENTER);
-      clear.carpetGUI$cursorStyle(CursorStyle.HAND);
-      LabelComponent clearLabel = UIComponents.label(Component.translatable("gui.search.history.clear"));
-      clearLabel.color(Color.ofArgb(UITheme.DANGER));
-      clear.child(clearLabel);
-      clear.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
-         CarpetGUIConfigManager.clearSearchHistory();
-         // Remember the text still in the box as "already recorded" so the
-         // next commit point (focus lost / screen close) does not instantly
-         // re-add the very history the user just cleared.
-         this.lastRecordedQuery = this.searchBox == null ? "" : this.searchBox.getValue();
-         this.rebuildSearchHistory();
-         return true;
-      });
-      this.searchHistoryRow.child(clear);
+      int budget = Math.max(120, this.mainPanelWidth - 18);
+      int lines = 1;
+      int lineW = 0;
+      FlowLayout line = this.newHistoryLine();
+      for (int i = 0; i < items.size(); i++) {
+         int w = widths.get(i);
+         if (lineW > 0 && lineW + w > budget) {
+            this.searchHistoryRow.child(line);
+            line = this.newHistoryLine();
+            lines++;
+            lineW = 0;
+         }
+         items.get(i).carpetGUI$margins(Insets.of(0, 0, 0, 4));
+         line.child(items.get(i));
+         lineW += w;
+      }
+      this.searchHistoryRow.child(line);
+      this.searchHistoryHeight = lines * 16 + 4;
+   }
+
+   private FlowLayout newHistoryLine() {
+      FlowLayout line = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+      line.verticalAlignment(VerticalAlignment.CENTER);
+      return line;
    }
 
    private FlowLayout buildSearchHistoryChip(String term) {
       FlowLayout chip = UIContainers.horizontalFlow(Sizing.content(), Sizing.content());
       chip.padding(Insets.of(2, 2, 5, 5));
-      chip.carpetGUI$margins(Insets.of(0, 0, 0, 4));
       chip.verticalAlignment(VerticalAlignment.CENTER);
       chip.carpetGUI$cursorStyle(CursorStyle.HAND);
       chip.surface(UITheme.row().and(Surface.outline(UITheme.BORDER_SUBTLE)));
@@ -469,9 +574,41 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       return activeFilters.contains(filter.getName());
    }
 
+   /**
+    * Re-applies breakpoint widths after the settings slider / a resize.
+    * Structural mode (narrow single column vs two columns) is chosen at
+    * build time; within a mode every fixed width follows the new window.
+    */
    private void applyPanelWidths() {
-      this.leftPanel.sizing(Sizing.fill(100) , Sizing.fill(100)); // left keeps filling; right takes content width
-      this.rightPanel.sizing(Sizing.content(8), Sizing.fill(100));
+      if (this.leftPanel == null || this.rightPanel == null) {
+         return;
+      }
+      int windowW = ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width));
+      if (windowW == this.lastAppliedWindowW) {
+         return;
+      }
+      this.lastAppliedWindowW = windowW;
+      boolean wasNarrow = this.narrowMode;
+      this.computePanelWidths();
+      this.narrowMode = wasNarrow;
+      if (this.narrowMode) {
+         this.leftPanel.sizing(Sizing.fill(100), Sizing.fixed(Math.max(120, this.contentHeight() - 117)));
+         this.rightPanel.sizing(Sizing.fill(100), Sizing.content());
+      } else {
+         this.leftPanel.sizing(Sizing.fixed(this.mainPanelWidth), Sizing.fill(100));
+         this.rightPanel.sizing(Sizing.fixed(this.sidePanelWidth), Sizing.fill(100));
+      }
+      if (this.searchBox != null) {
+         this.searchBox.carpetGUI$horizontalSizing(Sizing.fixed(Math.max(80, this.mainPanelWidth - 38)));
+      }
+      this.rebuildSearchHistory();
+      if (this.rulesScroll != null) {
+         this.rulesScroll.sizing(Sizing.fill(100), Sizing.fixed(this.rulesScrollHeight()));
+      }
+      if (this.categoriesScroll != null && !this.narrowMode) {
+         this.categoriesScroll.sizing(Sizing.fill(100), Sizing.fixed(Math.max(60, this.contentHeight() - 92)));
+      }
+      this.updateFilterLabel(this.lastFilterQuery, this.lastFilterCount);
       this.ruleWidgets.values().forEach(RuleWidget::applyInputWidth);
    }
 
@@ -609,8 +746,12 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       // T17: show the count for every state, including plain "全部" (it used to be the
       // only view without a number, which read as inconsistent).
       text.append(" - " + count);
-
-      this.currentCategoryLabel.text(text);
+      this.lastFilterQuery = query;
+      this.lastFilterCount = count;
+      String full = text.getString();
+      this.currentCategoryLabel.text(Component.literal(this.truncated(full, this.sideBudget() - 16)));
+      this.currentCategoryLabel.maxWidth(Math.max(40, this.sideBudget() - 16));
+      this.currentCategoryLabel.carpetGUI$tooltip(Component.literal(full));
    }
 
    /**
@@ -634,7 +775,9 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
          return;
       }
 
-      this.translationHintLabel.text(Component.translatable("gui.translation.missing", missing.size()));
+      String hintText = Component.translatable("gui.translation.missing", missing.size()).getString();
+      this.translationHintLabel.text(Component.literal(this.truncated(hintText, this.sideBudget() - 16)));
+      this.translationHintLabel.maxWidth(Math.max(40, this.sideBudget() - 16));
       MutableComponent tip = Component.translatable("gui.translation.missing.tip").append("\n");
       int shown = 0;
       for (String entry : missing) {
@@ -709,7 +852,28 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       java.util.List<UIComponent> rows = this.activeCategoryTab == 1 ? this.rowsGameplay
               : this.activeCategoryTab == 2 ? this.rowsManagers : this.rowsFunctions;
       this.categoriesListLayout.clearChildren();
-      this.categoriesListLayout.children(new ArrayList<>(rows));
+      if (this.narrowMode) {
+         // Folded strip: category chips packed into lines inside the short
+         // top scroll area; every category stays reachable by scrolling.
+         int budget = Math.max(140, this.mainPanelWidth - 24);
+         int lineW = 0;
+         FlowLayout line = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+         line.gap(4);
+         for (UIComponent row : rows) {
+            int w = this.categoryRowWidths.getOrDefault(row, 80);
+            if (lineW > 0 && lineW + w > budget) {
+               this.categoriesListLayout.child(line);
+               line = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+               line.gap(4);
+               lineW = 0;
+            }
+            line.child(row);
+            lineW += w + 4;
+         }
+         this.categoriesListLayout.child(line);
+      } else {
+         this.categoriesListLayout.children(new ArrayList<>(rows));
+      }
       this.refreshTabStrip();
    }
 
@@ -736,12 +900,18 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private FlowLayout buildTabButton(String labelKey, int index) {
-      FlowLayout tab = UIContainers.horizontalFlow(Sizing.content(), Sizing.content());
-      tab.padding(Insets.of(3, 3, 6, 6));
+      // Three equal shares of the side column (full width when narrow).
+      FlowLayout tab = UIContainers.horizontalFlow(Sizing.fill(33), Sizing.content());
+      tab.padding(Insets.of(3, 3, 4, 4));
       tab.verticalAlignment(VerticalAlignment.CENTER);
+      tab.horizontalAlignment(HorizontalAlignment.CENTER);
       tab.carpetGUI$cursorStyle(CursorStyle.HAND);
-      LabelComponent label = UIComponents.label(Component.translatable(labelKey));
+      int budget = Math.max(30, this.sideBudget() / 3 - 10);
+      LabelComponent label = UIComponents.label(Component.literal(
+            this.truncated(Component.translatable(labelKey).getString(), budget)));
+      label.maxWidth(budget);
       label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
+      tab.carpetGUI$tooltip(Component.translatable(labelKey));
       tab.child(label);
       tab.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
          this.switchCategoryTab(index);
@@ -777,12 +947,39 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       return widget;
    }
 
-   private FlowLayout buildOfficialCategoryRow(String filterKey, String displayName) {
-      FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
+   /**
+    * Category row shell: full-width list row normally, fixed-width chip in
+    * narrow mode (packed into lines by applyCategoryTab). Widths are
+    * recorded for the packing pass.
+    */
+   private FlowLayout newCategoryRow(String displayName) {
+      int chipW = Math.max(56, Math.min(150,
+            Minecraft.getInstance().font.width(displayName) + 30));
+      FlowLayout row = UIContainers.horizontalFlow(
+            this.narrowMode ? Sizing.fixed(chipW) : Sizing.fill(100), Sizing.fixed(22));
       row.padding(Insets.of(4, 4, 6, 6));
       row.verticalAlignment(VerticalAlignment.CENTER);
       row.carpetGUI$cursorStyle(CursorStyle.HAND);
-      LabelComponent label = UIComponents.label(Component.literal(displayName));
+      this.categoryRowWidths.put(row, chipW);
+      return row;
+   }
+
+   private int categoryLabelBudget(String displayName) {
+      if (this.narrowMode) {
+         return Math.max(36, Math.min(150, Minecraft.getInstance().font.width(displayName) + 30) - 28);
+      }
+      // Side width minus padding, check mark and the scrollbar.
+      return Math.max(40, this.sidePanelWidth - 38);
+   }
+
+   private String categoryLabelText(String displayName) {
+      return this.truncated(displayName, this.categoryLabelBudget(displayName));
+   }
+
+   private FlowLayout buildOfficialCategoryRow(String filterKey, String displayName) {
+      FlowLayout row = this.newCategoryRow(displayName);
+      LabelComponent label = UIComponents.label(Component.literal(this.categoryLabelText(displayName)));
+      label.maxWidth(this.categoryLabelBudget(displayName));
       label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
       row.child(label);
       LabelComponent mark = UIComponents.label(Component.literal(""));
@@ -802,18 +999,19 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    }
 
    private FlowLayout buildCategoryRow(String name) {
-      FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
-      row.padding(Insets.of(4, 4, 6, 6));
-      row.verticalAlignment(VerticalAlignment.CENTER);
-      row.carpetGUI$cursorStyle(CursorStyle.HAND);
-      LabelComponent label = UIComponents.label(RulesEditScreen.DefaultCategory.getDisplayName(name));
+      String displayName = RulesEditScreen.DefaultCategory.getDisplayName(name).getString();
+      FlowLayout row = this.newCategoryRow(displayName);
+      LabelComponent label = UIComponents.label(Component.literal(this.categoryLabelText(displayName)));
+      label.maxWidth(this.categoryLabelBudget(displayName));
       label.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
+      row.carpetGUI$tooltip(Component.literal(displayName));
       row.child(label);
       LabelComponent mark = UIComponents.label(Component.literal(""));
       mark.color(Color.ofArgb(UITheme.ACCENT));
       mark.carpetGUI$positioning(Positioning.relative(100, 50));
       row.child(mark);
-      row.carpetGUI$tooltip(Component.translatable("gui.category.multiselect_hint"));
+      row.carpetGUI$tooltip(Component.literal(displayName + "\n")
+            .append(Component.translatable("gui.category.multiselect_hint")));
       this.categoryRows.put(name, row);
       this.categoryMarks.put(name, mark);
       row.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {

@@ -13,6 +13,7 @@ import ml.mypals.carpetgui.ui.container.FlowLayout;
 import ml.mypals.carpetgui.ui.container.UIContainers;
 import ml.mypals.carpetgui.ui.core.Color;
 import ml.mypals.carpetgui.ui.core.CursorStyle;
+import ml.mypals.carpetgui.ui.core.HorizontalAlignment;
 import ml.mypals.carpetgui.ui.core.Insets;
 import ml.mypals.carpetgui.ui.core.Positioning;
 import ml.mypals.carpetgui.ui.core.Sizing;
@@ -35,14 +36,29 @@ public class ScreenTabBar {
       tabBar.verticalAlignment(VerticalAlignment.CENTER);
       tabBar.gap(2);
       tabBar.padding(Insets.of(2, 0, 4, 4));
+      // Equal-share tabs: the window width is split between the tabs after
+      // reserving room for padding, gaps and the settings gear pinned to the
+      // right edge, so narrow windows / large GUI scales truncate labels
+      // instead of pushing tabs (or the gear) off-screen. The cap keeps the
+      // strip from stretching absurdly on very wide windows.
+      int screenW = ScreenUtils.virtualWidth(Minecraft.getInstance().getWindow().getGuiScaledWidth());
+      int windowW = Math.max(160, ScreenUtils.windowWidth(screenW));
+      int tabCount = ScreenTabBar.Tab.values().length;
+      int tabW = Math.max(36, Math.min(140, (windowW - 8 - 22 - 2 * (tabCount - 1)) / tabCount));
+      int labelBudget = Math.max(24, tabW - 12);
 
       for(Tab tab : ScreenTabBar.Tab.values()) {
          boolean isActive = tab == activeTab;
-         LabelComponent label = UIComponents.label(Component.translatable(tab.key));
+         Component fullLabel = Component.translatable(tab.key);
+         String shown = ScreenUtils.truncateWithEllipsis(fullLabel.getString(), Minecraft.getInstance().font, labelBudget);
+         LabelComponent label = UIComponents.label(Component.literal(shown));
+         label.maxWidth(labelBudget);
          label.color(isActive ? Color.ofArgb(UITheme.TEXT_PRIMARY) : Color.ofArgb(UITheme.TEXT_SECONDARY));
-         FlowLayout btn = UIContainers.horizontalFlow(Sizing.content(), Sizing.fill(100));
+         FlowLayout btn = UIContainers.horizontalFlow(Sizing.fixed(tabW), Sizing.fill(100));
          btn.verticalAlignment(VerticalAlignment.CENTER);
-         btn.padding(Insets.horizontal(8));
+         btn.horizontalAlignment(HorizontalAlignment.CENTER);
+         btn.padding(Insets.horizontal(6));
+         btn.carpetGUI$tooltip(fullLabel);
          btn.carpetGUI$cursorStyle(CursorStyle.HAND);
          btn.surface(isActive ? UITheme.selected().and(Surface.outline(UITheme.BORDER_ACCENT)) : Surface.BLANK);
          btn.child(label);

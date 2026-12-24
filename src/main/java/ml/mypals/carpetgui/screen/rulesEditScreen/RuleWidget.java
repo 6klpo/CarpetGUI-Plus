@@ -57,6 +57,11 @@ public class RuleWidget {
    private LabelComponent nameLabel;
    private LabelComponent catsLabel;
    private FlowLayout wideInputWrapper;
+   /** Pixel budget for the name/categories column, set by buildContent from the window width. */
+   private int nameBudget = 160;
+   /** Width reserved for the fixed control cluster (toggle/input + icon buttons). */
+   private int controlWidth = 70;
+   private int mainControlWidth = 54;
    
    public RuleWidget(RuleData ruleData, RulesEditScreen screen) {
       this.query = "";
@@ -103,8 +108,10 @@ public class RuleWidget {
 
       this.query = newQuery;
       if (this.row != null) {
-         this.nameLabel.text(ScreenUtils.highlight(this.ruleData.localName + " : ", newQuery));
-         this.catsLabel.text(ScreenUtils.highlight(this.catsText, newQuery).copy().withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
+         this.nameLabel.text(this.nameText(newQuery));
+         if (this.catsLabel != null) {
+            this.catsLabel.text(ScreenUtils.highlight(this.truncated(this.catsText, this.nameBudget), newQuery).copy().withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
+         }
          this.nameLabel.tooltip(ScreenUtils.buildTooltip(this.ruleData, newQuery));
       }
    }
@@ -116,26 +123,79 @@ public class RuleWidget {
       this.buildContent();
    }
 
+   private String truncated(String text, int budget) {
+      return ScreenUtils.truncateWithEllipsis(text == null ? "" : text, Minecraft.getInstance().font, Math.max(24, budget));
+   }
+
+   /** Name text truncated to the column budget; the modified marker is always kept. */
+   private MutableComponent nameText(String query) {
+      boolean modified = !Objects.equals(this.ruleData.value, this.ruleData.defaultValue);
+      String mark = modified ? " ✱" : "";
+      int markW = mark.isEmpty() ? 0 : Minecraft.getInstance().font.width(mark);
+      MutableComponent text = ScreenUtils.highlight(this.truncated(this.ruleData.localName + " : ", this.nameBudget - markW), query).copy();
+      text.append(Component.literal(mark).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.MODIFIED_GOLD & 0xFFFFFF))));
+      return text;
+   }
+
+   /**
+    * Width available to one rule row: window minus the category side panel
+    * (0 in narrow single-column mode) minus panel/scrollbar padding.
+    */
+   private int rowWidth() {
+      int screenW = ScreenUtils.virtualWidth(this.screen.width);
+      int side = ScreenUtils.leftPanelWidth(screenW);
+      return Math.max(200, ScreenUtils.windowWidth(screenW) - side - 24);
+   }
+
+   private boolean narrow() {
+      return ScreenUtils.isNarrow(ScreenUtils.virtualWidth(this.screen.width));
+   }
+
+   private boolean compact() {
+      return ScreenUtils.isCompact(ScreenUtils.virtualWidth(this.screen.width));
+   }
+
    private void buildContent() {
       this.isLocked = CarpetGUIClient.defaultRules.contains(this.orgName);
       this.isFavorited = CarpetGUIClient.favoriteRules.contains(this.orgName);
       this.currentBoolValue = this.ruleData.value.equalsIgnoreCase("true");
       FlowLayout row = this.row;
-      FlowLayout leftCol = UIContainers.verticalFlow(Sizing.fill(50), Sizing.fill(100));
+      // Fixed control cluster on the right, name column takes the rest and
+      // truncates: controls are never squeezed by a long rule name, and the
+      // name never pushes controls off the row on narrow windows.
+      int iconCount = 1 + (this.isGamerule ? 0 : 1)
+            + (!Objects.equals(this.ruleData.value, this.ruleData.defaultValue) ? 1 : 0);
+      int iconsW = iconCount * 12 + iconCount * 4;
+      int mainControlW = this.isTrueFalseRule ? 30
+            : !this.ruleData.suggestions.isEmpty() ? this.computeSuggestionWidth() : this.computeInputWidth();
+      int rowW = this.rowWidth();
+      // Keep at least ~76px for the name: shrink a wide input before the name.
+      if (!this.isTrueFalseRule && rowW - 10 - iconsW - mainControlW < 76) {
+         mainControlW = Math.max(MIN_INPUT_PX, rowW - 10 - iconsW - 76);
+      }
+      this.mainControlWidth = mainControlW;
+      this.controlWidth = mainControlW + iconsW;
+      this.nameBudget = Math.max(48, rowW - 10 - this.controlWidth - 4);
+      FlowLayout leftCol = UIContainers.verticalFlow(Sizing.fixed(this.nameBudget), Sizing.fill(100));
       leftCol.verticalAlignment(VerticalAlignment.CENTER);
       boolean modified = !Objects.equals(this.ruleData.value, this.ruleData.defaultValue);
-      String modifiedMark = modified ? " ✱" : "";
-      MutableComponent nameText = ScreenUtils.highlight(this.ruleData.localName + " : ", this.query).copy();
-      nameText.append(Component.literal(modifiedMark).withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.MODIFIED_GOLD & 0xFFFFFF))));
-      this.nameLabel = UIComponents.label(nameText);
+      this.nameLabel = UIComponents.label(this.nameText(this.query));
+      this.nameLabel.maxWidth(this.nameBudget);
       this.nameLabel.color(modified ? Color.ofArgb(UITheme.MODIFIED_GOLD) : Color.ofArgb(UITheme.TEXT_PRIMARY));
       this.nameLabel.tooltip(ScreenUtils.buildTooltip(this.ruleData, this.query));
       leftCol.child(this.nameLabel);
-      this.catsLabel = UIComponents.label(ScreenUtils.highlight(this.catsText, this.query).copy().withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
-      this.catsLabel.color(Color.ofArgb(UITheme.TEXT_SECONDARY));
-      leftCol.child(this.catsLabel);
+      // Categories line is the first thing to go when space is tight; the
+      // full text remains in the name tooltip.
+      if (!this.narrow() && this.nameBudget >= 110) {
+         this.catsLabel = UIComponents.label(ScreenUtils.highlight(this.truncated(this.catsText, this.nameBudget), this.query).copy().withStyle(style -> style.withColor(TextColor.fromRgb(UITheme.ACCENT & 0xFFFFFF))));
+         this.catsLabel.maxWidth(this.nameBudget);
+         this.catsLabel.color(Color.ofArgb(UITheme.TEXT_SECONDARY));
+         leftCol.child(this.catsLabel);
+      } else {
+         this.catsLabel = null;
+      }
       row.child(leftCol);
-      FlowLayout rightCol = UIContainers.horizontalFlow(Sizing.fill(50), Sizing.fill(100));
+      FlowLayout rightCol = UIContainers.horizontalFlow(Sizing.fixed(this.controlWidth), Sizing.fill(100));
       rightCol.horizontalAlignment(HorizontalAlignment.RIGHT);
       rightCol.verticalAlignment(VerticalAlignment.TOP);
       rightCol.gap(4);
@@ -267,9 +327,9 @@ public class RuleWidget {
       // T10/T12: EditBox has no content measurement, so Sizing.content rendered a black
       // bar. Use a fixed pixel width derived from the meaningful value (last word wins —
       // long enum descriptions are noise; cap between NARROW and a sane max).
-      int w = this.computeInputWidth();
+      int w = Math.min(this.computeInputWidth(), Math.max(MIN_INPUT_PX, this.mainControlWidth));
       FlowLayout wrapper = UIContainers.verticalFlow(Sizing.fixed(w), Sizing.fill(100));
-      this.wideInputWrapper = null;
+      this.wideInputWrapper = wrapper;
       wrapper.verticalAlignment(VerticalAlignment.CENTER);
       ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(100), content);
       scroll.scrollbarThiccness(5);
@@ -285,8 +345,9 @@ public class RuleWidget {
    private void buildPresetDropdown(FlowLayout rightCol) {
       // T11: same content-sizing trap — the value button collapsed. Fixed width from
       // the longest suggestion so the control is actually visible and clickable.
-      int w = this.computeSuggestionWidth();
+      int w = Math.min(this.computeSuggestionWidth(), Math.max(MIN_INPUT_PX, this.mainControlWidth));
       FlowLayout wrapper = UIContainers.verticalFlow(Sizing.fixed(w), Sizing.fill(100));
+      this.wideInputWrapper = wrapper;
       wrapper.verticalAlignment(VerticalAlignment.CENTER);
 
       DropdownComponent dropdown = UIComponents.dropdown(Sizing.fill(100));
@@ -311,8 +372,12 @@ public class RuleWidget {
       // Opaque inset background + hairline border so the control reads as a widget
       // (the translucent row surface was invisible against the dark panel).
       valueButton.surface(Surface.flat(UITheme.BG_INSET).and(Surface.outline(UITheme.BORDER_ACCENT)));
-      valueButton.child(UIComponents.label(Component.literal(this.ruleData.value)).color(Color.ofArgb(UITheme.TEXT_PRIMARY)));
+      LabelComponent valueLabel = UIComponents.label(Component.literal(this.truncated(this.ruleData.value, w - 20)));
+      valueLabel.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
+      valueLabel.maxWidth(Math.max(24, w - 20));
+      valueButton.child(valueLabel);
       valueButton.child(UIComponents.label(Component.literal("▾")).color(Color.ofArgb(UITheme.ACCENT)));
+      valueButton.carpetGUI$tooltip(Component.literal(this.ruleData.value));
       valueButton.carpetGUI$mouseEnter().subscribe((MouseEnter)() -> valueButton.surface(Surface.flat(UITheme.BG_HOVER).and(Surface.outline(UITheme.BORDER_ACCENT))));
       valueButton.carpetGUI$mouseLeave().subscribe((MouseLeave)() -> valueButton.surface(Surface.flat(UITheme.BG_INSET).and(Surface.outline(UITheme.BORDER_ACCENT))));
       valueButton.carpetGUI$mouseDown().subscribe((MouseDown)(mouseButtonEvent, btn) -> {
@@ -332,9 +397,12 @@ public class RuleWidget {
                // T16-a: fixed pixel width — fill(100) re-anchors to the root and
                // stretched the list across the whole screen when mounted here.
                int listW = Math.max(computeSuggestionWidth(), valueButton.carpetGUI$fullSize().width());
+               // Clamp the expanded list inside the window on both axes.
+               listW = Math.min(listW, Math.max(80, ScreenUtils.contentWidth(ScreenUtils.virtualWidth(this.screen.width)) - 8));
+               int listX = Math.max(0, Math.min(valueButton.carpetGUI$x(), ScreenUtils.virtualWidth(this.screen.width) - listW - 4));
                dropdown.sizing(Sizing.fixed(listW), Sizing.content());
                dropdown.carpetGUI$positioning(Positioning.absolute(
-                       valueButton.carpetGUI$x(),
+                       listX,
                        valueButton.carpetGUI$y() + valueButton.carpetGUI$fullSize().height()));
                // T16-b: modal scrim under the list — clicking anywhere outside the
                // list lands on the pad and closes the dropdown. Immune to coordinate drift.
@@ -359,7 +427,12 @@ public class RuleWidget {
    }
 
    public void applyInputWidth() {
-      // Input width is computed at build time; nothing to re-apply.
+      // Panel widths changed (settings slider): rebuild the row content so
+      // the name budget / control width follow the new window size. Only
+      // mounted rows need it; unmounted ones rebuild on next mount anyway.
+      if (this.row != null && this.row.carpetGUI$parent() != null) {
+         this.refresh();
+      }
    }
 
    private static final int MIN_INPUT_PX = 46;
@@ -379,7 +452,8 @@ public class RuleWidget {
       }
       int def = this.ruleData.defaultValue == null ? 0 : font.width(this.ruleData.defaultValue);
       int w = Math.max(font.width(meaningful) + 14, Math.min(def + 14, 80));
-      return Math.max(MIN_INPUT_PX, Math.min(MAX_INPUT_PX, w));
+      int cap = this.narrow() ? 76 : this.compact() ? 100 : MAX_INPUT_PX;
+      return Math.max(MIN_INPUT_PX, Math.min(cap, w));
    }
 
    private int computeSuggestionWidth() {
@@ -391,7 +465,8 @@ public class RuleWidget {
       if (widest == 0) {
          widest = font.width(this.ruleData.value);
       }
-      return Math.max(MIN_INPUT_PX, Math.min(MAX_INPUT_PX + 20, widest + 18));
+      int cap = this.narrow() ? 84 : this.compact() ? 110 : MAX_INPUT_PX + 20;
+      return Math.max(MIN_INPUT_PX, Math.min(cap, widest + 18));
    }
 
    private boolean needsWideInput() {
