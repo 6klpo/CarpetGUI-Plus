@@ -53,6 +53,24 @@ public class FakePlayerManager {
     private final MinecraftServer server;
     private final Path saveFile;
     private final Map<String, FakePlayerRecord> records = new LinkedHashMap<>();
+    /** Batch groups （小组） by id, in creation order. Max MAX_GROUPS. */
+    private final Map<String, Group> groups = new LinkedHashMap<>();
+    public static final int MAX_GROUPS = 20;
+    public static final int MAX_REMARK = 32;
+
+    /** One batch-summon group: auto name （小组N), user remark, creation time. */
+    public static final class Group {
+        public final String id;
+        public String name;
+        public String remark = "";
+        public final long created;
+
+        Group(String id, String name, long created) {
+            this.id = id;
+            this.name = name;
+            this.created = created;
+        }
+    }
     /**
      * Real stacks currently held on a requesting player's mouse cursor in
      * the bot inventory page, keyed by that player's UUID. The stack was
@@ -278,9 +296,133 @@ public class FakePlayerManager {
         for (FakePlayerRecord record : records.values()) {
             bots.add(record.toBotInfo(online.contains(record.name)));
         }
-        bots.sort(Comparator.comparing((FakePlayersSyncPayload.BotInfo b) -> !b.online())
-                .thenComparing(FakePlayersSyncPayload.BotInfo::name, String.CASE_INSENSITIVE_ORDER));
+        // Natural numeric order (bot2 before bot10), never online-first:
+        // online state must not reshuffle the list (beta.7 feedback).
+        bots.sort(Comparator.comparing(FakePlayersSyncPayload.BotInfo::name,
+                FakePlayerManager::naturalCompare));
         return bots;
+    }
+
+    /** Groups in creation order, for the sync payload. */
+    public List<FakePlayersSyncPayload.GroupInfo> listGroups() {
+        List<FakePlayersSyncPayload.GroupInfo> out = new ArrayList<>();
+        for (Group group : groups.values()) {
+            out.add(new FakePlayersSyncPayload.GroupInfo(group.id, group.name,
+                    group.remark == null ? "" : group.remark, group.created));
+        }
+        return out;
+    }
+
+    /** Natural order: digit runs compare numerically, rest case-insensitive. */
+    static int naturalCompare(String a, String b) {
+        int i = 0;
+        int j = 0;
+        while (i < a.length() && j < b.length()) {
+            char ca = a.charAt(i);
+            char cb = b.charAt(j);
+            if (Character.isDigit(ca) && Character.isDigit(cb)) {
+                int startA = i;
+                int startB = j;
+                while (i < a.length() && Character.isDigit(a.charAt(i))) i++;
+                while (j < b.length() && Character.isDigit(b.charAt(j))) j++;
+                String numA = a.substring(startA, i).replaceFirst("^0+(?!$)", "");
+                String numB = b.substring(startB, j).replaceFirst("^0+(?!$)", "");
+                if (numA.length() != numB.length()) {
+                    return numA.length() - numB.length();
+                }
+                int cmp = numA.compareTo(numB);
+                if (cmp != 0) {
+                    return cmp;
+                }
+            } else {
+                int cmp = Character.compare(Character.toLowerCase(ca), Character.toLowerCase(cb));
+                if (cmp != 0) {
+                    return cmp;
+                }
+                i++;
+                j++;
+            }
+        }
+        return (a.length() - i) - (b.length() - j);
+    }
+
+    /** Remark sanitation: strip controls/formatting, trim, cap 32 chars. */
+    public static String sanitizeRemark(String remark) {
+        if (remark == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < remark.length() && out.length() < MAX_REMARK; i++) {
+            char c = remark.charAt(i);
+            if (c < 0x20 || c == 0x7F || c == '\u00A7') {
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString().trim();
+    }
+
+    public String setBotRemark(String name, String remark) {
+        FakePlayerRecord record = findRecordIgnoreCase(name == null ? "" : name);
+        if (record == null) {
+            return "gui.bots.notice.not_found";
+        }
+        record.remark = sanitizeRemark(remark);
+        save();
+        return "gui.bots.notice.remark_saved";
+    }
+
+    public String setGroupRemark(String groupId, String remark) {
+        Group group = groups.get(groupId == null ? "" : groupId);
+        if (group == null) {
+            return "gui.bots.notice.group_not_found";
+        }
+        group.remark = sanitizeRemark(remark);
+        save();
+        return "gui.bots.notice.remark_saved";
+    }
+
+    /** Delete a group and its bot records; online bots are recalled first. */
+    public BatchResult deleteGroup(String groupId) {
+        Group group = groups.remove(groupId == null ? "" : groupId);
+        if (group == null) {
+            return new BatchResult("gui.bots.notice.group_not_found", "");
+        }
+        Set<String> online = scanOnlineBots();
+        List<String> names = new ArrayList<>();
+        records.values().removeIf(record -> {
+            if (group.id.equals(record.groupId)) {
+                names.add(record.name);
+                return true;
+            }
+            return false;
+        });
+        int delay = 0;
+        for (String name : names) {
+            if (online.contains(name)) {
+                scheduleDelayed(delay++ * 100L, () -> execute("player " + name + " kill"));
+            }
+        }
+        save();
+        return new BatchResult("gui.bots.notice.group_deleted", group.name);
+    }
+
+    /** Create the next 小组N, or null when MAX_GROUPS already exist. */
+    private Group createGroup() {
+        if (groups.size() >= MAX_GROUPS) {
+            return null;
+        }
+        int next = 1;
+        for (Group group : groups.values()) {
+            String digits = group.name.replaceAll("\\D+", "");
+            if (!digits.isEmpty()) {
+                next = Math.max(next, Integer.parseInt(digits) + 1);
+            }
+        }
+        String id = "g" + System.currentTimeMillis() + "-" + next;
+        Group group = new Group(id, "小组" + next, System.currentTimeMillis());
+        groups.put(id, group);
+        return group;
     }
 
     // --------------------------------------------------------------- actions
@@ -382,7 +524,11 @@ public class FakePlayerManager {
         if (names.isEmpty()) {
             return new BatchResult("gui.bots.notice.batch_invalid", "");
         }
-        return queueSpawns(requester, names, rejected, true);
+        Group group = createGroup();
+        if (group == null) {
+            return new BatchResult("gui.bots.notice.group_full", String.valueOf(MAX_GROUPS));
+        }
+        return queueSpawns(requester, names, rejected, group.id);
     }
 
     /**
@@ -408,7 +554,11 @@ public class FakePlayerManager {
                 names.add(candidate);
             }
         }
-        return queueSpawns(requester, names, 0, true);
+        Group group = createGroup();
+        if (group == null) {
+            return new BatchResult("gui.bots.notice.group_full", String.valueOf(MAX_GROUPS));
+        }
+        return queueSpawns(requester, names, 0, group.id);
     }
 
     /**
@@ -416,26 +566,29 @@ public class FakePlayerManager {
      * batch=false is the single/manual group, batch=true the batch group.
      * The other group is never touched.
      */
-    public BatchResult spawnAll(ServerPlayer requester, boolean batch) {
+    public BatchResult spawnAll(ServerPlayer requester, String groupId) {
         scanOnlineBots();
+        String gid = groupId == null ? "" : groupId;
         List<String> names = new ArrayList<>();
         for (FakePlayerRecord record : records.values()) {
-            if (record.batch == batch) {
+            if (gid.equals(record.groupId == null ? "" : record.groupId)) {
                 names.add(record.name);
             }
         }
         if (names.isEmpty()) {
             return new BatchResult("gui.bots.notice.batch_none", "");
         }
-        return queueSpawns(requester, names, 0, batch);
+        return queueSpawns(requester, names, 0, gid);
     }
 
     /** Recall every online recorded bot of one group (staggered ~1 tick apart). */
-    public BatchResult killAll(boolean batch) {
+    public BatchResult killAll(String groupId) {
         Set<String> online = scanOnlineBots();
+        String gid = groupId == null ? "" : groupId;
         List<String> names = new ArrayList<>();
         for (FakePlayerRecord record : records.values()) {
-            if (record.batch == batch && online.contains(record.name)) {
+            if (gid.equals(record.groupId == null ? "" : record.groupId)
+                    && online.contains(record.name)) {
                 names.add(record.name);
             }
         }
@@ -457,7 +610,8 @@ public class FakePlayerManager {
      * "queued/skipped/rejected".
      */
     private BatchResult queueSpawns(ServerPlayer requester, List<String> names, int rejected,
-                                    boolean batch) {
+                                    String groupId) {
+        boolean batch = groupId != null && !groupId.isEmpty();
         int queued = 0;
         int skipped = 0;
         boolean recordsChanged = false;
@@ -482,19 +636,21 @@ public class FakePlayerManager {
             if (known == null) {
                 FakePlayerRecord spot = new FakePlayerRecord(botName);
                 spot.batch = batch;
+                spot.groupId = batch ? groupId : "";
                 updateFromPlayer(spot, requester);
                 records.put(botName, spot);
                 recordsChanged = true;
-            } else if (batch && !known.batch) {
-                // Summoned via batch: belongs to batch group, no leakage
-                // into the single list (beta.6 feedback).
+            } else if (batch && !groupId.equals(known.groupId)) {
+                // Summoned via batch: belongs to that 小组, no leakage
+                // into the single list or another group (beta.6/7 feedback).
                 known.batch = true;
+                known.groupId = groupId;
                 recordsChanged = true;
             }
             scheduleDelayed(queued * 250L, () -> spawn(requester, botName));
             queued++;
         }
-        if (recordsChanged) {
+        if (recordsChanged || batch) {
             save();
         }
         return new BatchResult("gui.bots.notice.batch_spawned",
@@ -1214,6 +1370,27 @@ public class FakePlayerManager {
 
     // ----------------------------------------------------------- persistence
 
+    /** Old batch bots (batch=true, no group) migrate into one 小组. */
+    private void migrateBatchGroup() {
+        Group migrated = null;
+        for (FakePlayerRecord record : records.values()) {
+            boolean noGroup = record.groupId == null || record.groupId.isEmpty();
+            if (record.batch && noGroup) {
+                if (migrated == null) {
+                    migrated = createGroup();
+                    if (migrated == null) {
+                        return;
+                    }
+                }
+                record.groupId = migrated.id;
+            } else if (!noGroup && !groups.containsKey(record.groupId)) {
+                // Dangling group id: keep the bot, drop the reference.
+                record.groupId = "";
+                record.batch = false;
+            }
+        }
+    }
+
     private void load() {
         if (!Files.exists(saveFile)) {
             return;
@@ -1226,16 +1403,35 @@ public class FakePlayerManager {
                 // silently starting empty and overwriting it on next save.
                 throw new IllegalStateException("missing \"bots\" array");
             }
+            JsonArray groupArr = root.getAsJsonArray("groups");
+            if (groupArr != null) {
+                for (JsonElement element : groupArr) {
+                    try {
+                        JsonObject obj = element.getAsJsonObject();
+                        String id = obj.get("id").getAsString();
+                        String name = obj.has("name") ? obj.get("name").getAsString() : "小组";
+                        long created = obj.has("created") ? obj.get("created").getAsLong() : 0L;
+                        Group group = new Group(id, name, created);
+                        group.remark = obj.has("remark")
+                                ? sanitizeRemark(obj.get("remark").getAsString()) : "";
+                        groups.put(id, group);
+                    } catch (Exception ignored) {
+                        // Skip one corrupt group entry.
+                    }
+                }
+            }
             for (JsonElement element : arr) {
                 try {
                     FakePlayerRecord record = FakePlayerRecord.fromJson(element.getAsJsonObject());
                     if (isValidName(record.name)) {
+                        record.remark = sanitizeRemark(record.remark);
                         records.put(record.name, record);
                     }
                 } catch (Exception ignored) {
                     // Skip one corrupt entry instead of losing the whole list.
                 }
             }
+            migrateBatchGroup();
         } catch (Exception e) {
             CarpetGUI.LOGGER.error("[FakePlayers] Load failed: {}", e.getMessage());
             records.clear();
@@ -1286,6 +1482,16 @@ public class FakePlayerManager {
             JsonArray arr = new JsonArray();
             records.values().forEach(record -> arr.add(record.toJson()));
             root.add("bots", arr);
+            JsonArray groupArr = new JsonArray();
+            for (Group group : groups.values()) {
+                JsonObject obj = new JsonObject();
+                obj.addProperty("id", group.id);
+                obj.addProperty("name", group.name);
+                obj.addProperty("remark", group.remark == null ? "" : group.remark);
+                obj.addProperty("created", group.created);
+                groupArr.add(obj);
+            }
+            root.add("groups", groupArr);
             // Write to a sibling temp file, then move over the real one, so a
             // crash mid-write can never leave a truncated save file behind.
             Files.writeString(tmp, new GsonBuilder().setPrettyPrinting().create().toJson(root));

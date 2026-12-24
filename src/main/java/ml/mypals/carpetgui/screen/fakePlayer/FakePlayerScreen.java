@@ -108,6 +108,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private static final int PLAYER_SLOT_OFFSET = 100;
 
     private List<FakePlayersSyncPayload.BotInfo> bots = new ArrayList<>();
+    private List<FakePlayersSyncPayload.GroupInfo> groups = new ArrayList<>();
+    /** Optimistic group for a just-confirmed batch summon, until sync lands. */
+    private FakePlayersSyncPayload.GroupInfo pendingGroup = null;
+    private final Set<String> collapsedGroups = new LinkedHashSet<>();
+    private OverlayContainer<FlowLayout> remarkOverlay;
+    private String remarkDraftBot = null;
+    private String remarkDraft = null;
     private FakePlayerInventoryPayload inventory = null;
     private String selectedName = null;
     private FlowLayout contentContainer;
@@ -118,8 +125,6 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private ScrollContainer<FlowLayout> inventoryScroll;
     private LabelComponent noticeLabel;
     private TextBoxComponent nameBox;
-    /** Batch group section collapsed in the list (both layouts). */
-    private boolean batchCollapsed = false;
     /** Last count used in the batch-summon popup, offered again next time. */
     private int lastBatchCount = 5;
     private OverlayContainer<FlowLayout> batchOverlay;
@@ -200,6 +205,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     private void finishScreen() {
         hideBatchPopup();
+        hideRemarkPopup();
         // Stop polling (tick only runs while this screen is open, and
         // INSTANCE is cleared) and give any held cursor stack back.
         cancelDrag();
@@ -682,6 +688,16 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         return shown;
     }
 
+    private List<FakePlayersSyncPayload.GroupInfo> displayGroups() {
+        List<FakePlayersSyncPayload.GroupInfo> out = new ArrayList<>(this.groups);
+        if (this.pendingGroup != null
+                && this.optimisticBots.values().stream()
+                        .anyMatch(bot -> "pending".equals(bot.groupId()))) {
+            out.add(this.pendingGroup);
+        }
+        return out;
+    }
+
     private void rebuildList() {
         if (this.listContent == null) {
             return;
@@ -693,19 +709,16 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             return;
         }
         this.listContent.clearChildren();
-        if (shown.isEmpty()) {
+        if (shown.isEmpty() && displayGroups().isEmpty()) {
             this.listContent.child(wrappingLabel(
                     Component.translatable("gui.bots.empty"), UITheme.TEXT_SECONDARY));
             return;
         }
-        // Panel padding + list padding + scrollbar reserve.
         int rowW = Math.max(80, leftWidth() - 28);
-        // Two separate groups: single/manual bots first, then the batch
-        // group under its own (collapsible) header. Each header carries
-        // all-online/all-offline scoped to its own group only.
-        List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, false);
-        List<FakePlayersSyncPayload.BotInfo> batch = groupBots(shown, true);
-        this.listContent.child(buildGroupHeader(single, rowW, false));
+        // Single/manual bots first, then each batch 小组 (max 20 bots)
+        // under its own collapsible header with scoped actions.
+        List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, "");
+        this.listContent.child(buildGroupHeader(single, rowW, null));
         if (single.isEmpty()) {
             this.listContent.child(wrappingLabel(
                     Component.translatable("gui.bots.group_single_empty"), UITheme.TEXT_MUTED));
@@ -713,93 +726,198 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         for (FakePlayersSyncPayload.BotInfo bot : single) {
             this.listContent.child(buildBotRow(bot, rowW));
         }
-        this.listContent.child(buildGroupHeader(batch, rowW, true));
-        if (!this.batchCollapsed) {
-            if (batch.isEmpty()) {
-                this.listContent.child(wrappingLabel(
-                        Component.translatable("gui.bots.group_batch_empty"), UITheme.TEXT_MUTED));
-            }
-            for (FakePlayersSyncPayload.BotInfo bot : batch) {
-                this.listContent.child(buildBotRow(bot, rowW));
+        for (FakePlayersSyncPayload.GroupInfo group : displayGroups()) {
+            List<FakePlayersSyncPayload.BotInfo> members = groupBots(shown, group.id());
+            this.listContent.child(buildGroupHeader(members, rowW, group));
+            if (!this.collapsedGroups.contains(group.id())) {
+                if (members.isEmpty()) {
+                    this.listContent.child(wrappingLabel(
+                            Component.translatable("gui.bots.group_batch_empty"), UITheme.TEXT_MUTED));
+                }
+                for (FakePlayersSyncPayload.BotInfo bot : members) {
+                    this.listContent.child(buildBotRow(bot, rowW));
+                }
             }
         }
     }
 
-    /** Bots of one group (batch=false single/manual, true batch), order kept. */
+    /** Bots of one group ("" = single/manual), server order kept. */
     private static List<FakePlayersSyncPayload.BotInfo> groupBots(
-            List<FakePlayersSyncPayload.BotInfo> shown, boolean batch) {
+            List<FakePlayersSyncPayload.BotInfo> shown, String groupId) {
         List<FakePlayersSyncPayload.BotInfo> group = new ArrayList<>();
         for (FakePlayersSyncPayload.BotInfo bot : shown) {
-            if (bot.batch() == batch) {
+            if (groupId.equals(bot.groupId() == null ? "" : bot.groupId())) {
                 group.add(bot);
             }
         }
         return group;
     }
 
+    private static String displayName(FakePlayersSyncPayload.BotInfo bot) {
+        return bot.remark() == null || bot.remark().isEmpty()
+                ? bot.name() : bot.name() + " (" + bot.remark() + ")";
+    }
+
     /**
-     * Section header for one group: title with online/total count plus its
-     * own all-online/all-offline pills. One row when the title and both
-     * pills fit, otherwise the pills get a row of their own — never
-     * squeezed or overlapping. The batch title toggles collapsing.
+     * Section header: title (group name + remark + online/total) plus
+     * scoped pills — all-online/all-offline, and for a 小组 also remark
+     * edit and delete-group. Title click collapses a 小组. Buttons pack
+     * into rows so nothing squeezes or overlaps at any width.
      */
     private FlowLayout buildGroupHeader(List<FakePlayersSyncPayload.BotInfo> group,
-                                        int width, boolean batch) {
+                                        int width,
+                                        FakePlayersSyncPayload.GroupInfo info) {
         long online = group.stream().filter(FakePlayersSyncPayload.BotInfo::online).count();
-        String title = Component.translatable(
-                batch ? "gui.bots.group_batch" : "gui.bots.group_single").getString()
-                + " " + online + "/" + group.size();
-        if (batch) {
-            title = (this.batchCollapsed ? "▸ " : "▾ ") + title;
+        String title;
+        if (info == null) {
+            title = Component.translatable("gui.bots.group_single").getString();
+        } else {
+            title = (this.collapsedGroups.contains(info.id()) ? "▸ " : "▾ ") + info.name()
+                    + (info.remark() == null || info.remark().isEmpty()
+                            ? "" : " (" + info.remark() + ")");
         }
-        int spawnW = Minecraft.getInstance().font.width(
-                Component.translatable("gui.bots.spawn_all").getString()) + 14;
-        int killW = Minecraft.getInstance().font.width(
-                Component.translatable("gui.bots.kill_all").getString()) + 14;
-        int titleW = Minecraft.getInstance().font.width(title) + 4;
-        boolean oneRow = titleW + 4 + spawnW + 4 + killW <= width;
+        title += " " + online + "/" + group.size();
+        String gid = info == null ? "" : info.id();
 
         FlowLayout header = UIContainers.verticalFlow(Sizing.fixed(width), Sizing.content());
         header.gap(3);
         header.carpetGUI$margins(Insets.top(4));
-        FlowLayout titleRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
-        titleRow.gap(4);
-        titleRow.verticalAlignment(VerticalAlignment.CENTER);
-        int titleBudget = oneRow ? width - spawnW - killW - 8 : width;
-        FlowLayout titleBox = UIContainers.horizontalFlow(
-                Sizing.fixed(Math.max(30, titleBudget)), Sizing.fixed(16));
+        FlowLayout titleBox = UIContainers.horizontalFlow(Sizing.fixed(width), Sizing.fixed(16));
         titleBox.verticalAlignment(VerticalAlignment.CENTER);
-        titleBox.child(truncatedLabel(title, Math.max(24, titleBudget - 2), UITheme.TEXT_PRIMARY));
-        if (batch) {
+        titleBox.child(truncatedLabel(title, Math.max(24, width - 2), UITheme.TEXT_PRIMARY));
+        if (info != null) {
             titleBox.carpetGUI$cursorStyle(CursorStyle.HAND);
             titleBox.carpetGUI$mouseDown().subscribe((MouseDown) (event, doubled) -> {
                 if (event.button() != 0) {
                     return false;
                 }
-                this.batchCollapsed = !this.batchCollapsed;
+                if (!this.collapsedGroups.remove(info.id())) {
+                    this.collapsedGroups.add(info.id());
+                }
                 rebuildList();
                 return true;
             });
         }
-        titleRow.child(titleBox);
-        if (oneRow) {
-            titleRow.child(fixedBtn(Component.translatable("gui.bots.spawn_all"),
-                    spawnW, 16, UITheme.TEXT_PRIMARY, () -> spawnAllGroup(batch)));
-            titleRow.child(fixedBtn(Component.translatable("gui.bots.kill_all"),
-                    killW, 16, UITheme.DANGER, () -> killAllGroup(batch)));
-            header.child(titleRow);
-            return header;
+        header.child(titleBox);
+
+        List<FlowLayout> buttons = new ArrayList<>();
+        List<Integer> widths = new ArrayList<>();
+        addRowButton(buttons, widths, Component.translatable("gui.bots.spawn_all"),
+                UITheme.TEXT_PRIMARY, width, () -> spawnAllGroup(gid));
+        addRowButton(buttons, widths, Component.translatable("gui.bots.kill_all"),
+                UITheme.DANGER, width, () -> killAllGroup(gid));
+        if (info != null && !"pending".equals(info.id())) {
+            addRowButton(buttons, widths, Component.translatable("gui.bots.remark"),
+                    UITheme.TEXT_PRIMARY, width, () -> openRemarkPopup(
+                            Component.translatable("gui.bots.group_remark_title", info.name()).getString(),
+                            info.remark(), remark -> sendTextAction(info.id(),
+                                    FakePlayerActionPayload.ACTION_SET_GROUP_REMARK, remark)));
+            addRowButton(buttons, widths, Component.translatable("gui.bots.delete_group"),
+                    UITheme.DANGER, width, () -> openConfirmPopup(
+                            Component.translatable("gui.bots.delete_group_confirm", info.name()).getString(),
+                            () -> {
+                                this.groups.removeIf(g -> g.id().equals(info.id()));
+                                this.bots.removeIf(b -> info.id().equals(b.groupId()));
+                                rebuildList();
+                                sendTextAction(info.id(),
+                                        FakePlayerActionPayload.ACTION_DELETE_GROUP, "");
+                            }));
         }
-        header.child(titleRow);
-        FlowLayout buttonRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
-        buttonRow.gap(4);
-        int halfW = Math.max(30, (width - 4) / 2);
-        buttonRow.child(fixedBtn(Component.translatable("gui.bots.spawn_all"),
-                halfW, 16, UITheme.TEXT_PRIMARY, () -> spawnAllGroup(batch)));
-        buttonRow.child(fixedBtn(Component.translatable("gui.bots.kill_all"),
-                halfW, 16, UITheme.DANGER, () -> killAllGroup(batch)));
-        header.child(buttonRow);
+        FlowLayout buttonRow = null;
+        int rowUsed = 0;
+        for (int i = 0; i < buttons.size(); i++) {
+            int buttonW = widths.get(i);
+            if (buttonRow == null || rowUsed + 3 + buttonW > width) {
+                buttonRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(15));
+                buttonRow.gap(3);
+                header.child(buttonRow);
+                rowUsed = 0;
+            }
+            buttonRow.child(buttons.get(i));
+            rowUsed += (rowUsed > 0 ? 3 : 0) + buttonW;
+        }
         return header;
+    }
+
+    /** Small modal: one remark textbox (max 32) + cancel/save. */
+    private void openRemarkPopup(String title, String initial,
+                                 java.util.function.Consumer<String> onSave) {
+        hideRemarkPopup();
+        int dialogW = Math.max(160, Math.min(300, windowWidth() - 16));
+        int inner = dialogW - 16;
+        FlowLayout dialog = UIContainers.verticalFlow(Sizing.fixed(dialogW), Sizing.content());
+        dialog.surface(UITheme.dialog())
+                .alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+        dialog.padding(Insets.of(8));
+        dialog.gap(6);
+        dialog.child(truncatedLabel(title, inner, UITheme.TEXT_PRIMARY));
+        TextBoxComponent box = UIComponents.textBox(Sizing.fixed(inner));
+        box.setMaxLength(32);
+        box.setValue(initial == null ? "" : initial);
+        box.setSuggestion(Component.translatable("gui.bots.remark_hint").getString());
+        dialog.child(box);
+        FlowLayout buttons = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+        buttons.gap(6);
+        int buttonW = Math.max(40, (inner - 6) / 2);
+        buttons.child(fixedBtn(Component.translatable("gui.bots.cancel"),
+                buttonW, 18, UITheme.TEXT_PRIMARY, this::hideRemarkPopup));
+        buttons.child(fixedBtn(Component.translatable("gui.bots.save"),
+                buttonW, 18, UITheme.TEXT_PRIMARY, () -> {
+                    String value = box.getValue().trim();
+                    hideRemarkPopup();
+                    onSave.accept(value);
+                }));
+        dialog.child(buttons);
+        this.remarkOverlay = UIContainers.<FlowLayout>overlay(dialog);
+        this.remarkOverlay.surface(Surface.flat(UITheme.BG_SCRIM));
+        this.remarkOverlay.closeOnClick(true);
+        FlowLayout root = (FlowLayout) this.uiAdapter.rootComponent;
+        root.child(root.children().size(), this.remarkOverlay);
+    }
+
+    /** Small modal confirm (delete group). */
+    private void openConfirmPopup(String text, Runnable onConfirm) {
+        hideRemarkPopup();
+        int dialogW = Math.max(160, Math.min(300, windowWidth() - 16));
+        int inner = dialogW - 16;
+        FlowLayout dialog = UIContainers.verticalFlow(Sizing.fixed(dialogW), Sizing.content());
+        dialog.surface(UITheme.dialog())
+                .alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+        dialog.padding(Insets.of(8));
+        dialog.gap(6);
+        dialog.child(wrappingLabel(Component.literal(text), UITheme.TEXT_PRIMARY));
+        FlowLayout buttons = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+        buttons.gap(6);
+        int buttonW = Math.max(40, (inner - 6) / 2);
+        buttons.child(fixedBtn(Component.translatable("gui.bots.cancel"),
+                buttonW, 18, UITheme.TEXT_PRIMARY, this::hideRemarkPopup));
+        buttons.child(fixedBtn(Component.translatable("gui.bots.delete"),
+                buttonW, 18, UITheme.DANGER, () -> {
+                    hideRemarkPopup();
+                    onConfirm.run();
+                }));
+        dialog.child(buttons);
+        this.remarkOverlay = UIContainers.<FlowLayout>overlay(dialog);
+        this.remarkOverlay.surface(Surface.flat(UITheme.BG_SCRIM));
+        this.remarkOverlay.closeOnClick(true);
+        FlowLayout root = (FlowLayout) this.uiAdapter.rootComponent;
+        root.child(root.children().size(), this.remarkOverlay);
+    }
+
+    private void hideRemarkPopup() {
+        if (this.remarkOverlay != null && this.remarkOverlay.carpetGUI$parent() != null) {
+            this.remarkOverlay.carpetGUI$parent().removeChild(this.remarkOverlay);
+        }
+        this.remarkOverlay = null;
+    }
+
+    private void sendTextAction(String name, int action, String text) {
+        if (Minecraft.getInstance().getConnection() == null) {
+            return;
+        }
+        CarpetGUIClientPacketHandler.send(
+                new FakePlayerActionPayload(name, action, 0, false, text));
+        scheduleRefresh();
     }
 
     /**
@@ -809,27 +927,29 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
      */
     private void rebuildChips(List<FakePlayersSyncPayload.BotInfo> shown) {
         this.listContent.clearChildren();
-        if (shown.isEmpty()) {
+        if (shown.isEmpty() && displayGroups().isEmpty()) {
             this.listContent.child(wrappingLabel(
                     Component.translatable("gui.bots.empty"), UITheme.TEXT_SECONDARY));
             return;
         }
         int inner = Math.max(60, windowWidth() - 28);
-        List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, false);
-        List<FakePlayersSyncPayload.BotInfo> batch = groupBots(shown, true);
-        this.listContent.child(buildGroupHeader(single, inner, false));
+        List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, "");
+        this.listContent.child(buildGroupHeader(single, inner, null));
         if (single.isEmpty()) {
             this.listContent.child(wrappingLabel(
                     Component.translatable("gui.bots.group_single_empty"), UITheme.TEXT_MUTED));
         }
         addChips(single, inner);
-        this.listContent.child(buildGroupHeader(batch, inner, true));
-        if (!this.batchCollapsed) {
-            if (batch.isEmpty()) {
-                this.listContent.child(wrappingLabel(
-                        Component.translatable("gui.bots.group_batch_empty"), UITheme.TEXT_MUTED));
+        for (FakePlayersSyncPayload.GroupInfo group : displayGroups()) {
+            List<FakePlayersSyncPayload.BotInfo> members = groupBots(shown, group.id());
+            this.listContent.child(buildGroupHeader(members, inner, group));
+            if (!this.collapsedGroups.contains(group.id())) {
+                if (members.isEmpty()) {
+                    this.listContent.child(wrappingLabel(
+                            Component.translatable("gui.bots.group_batch_empty"), UITheme.TEXT_MUTED));
+                }
+                addChips(members, inner);
             }
-            addChips(batch, inner);
         }
     }
 
@@ -867,7 +987,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     private int chipWidth(FakePlayersSyncPayload.BotInfo bot, int inner) {
         int textW = Minecraft.getInstance().font.width(
-                "● " + bot.name() + " " + botStateText(bot));
+                "● " + displayName(bot) + " " + botStateText(bot));
         return Math.max(36, Math.min(Math.min(inner, 170), textW + 12));
     }
 
@@ -885,10 +1005,10 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 - Minecraft.getInstance().font.width("● ")
                 - Minecraft.getInstance().font.width(" " + state);
         MutableComponent text = colored("● ", botDotColor(bot));
-        text.append(colored(truncate(bot.name(), nameBudget), UITheme.TEXT_PRIMARY));
+        text.append(colored(truncate(displayName(bot), nameBudget), UITheme.TEXT_PRIMARY));
         text.append(colored(" " + state, UITheme.TEXT_SECONDARY));
         chip.child(UIComponents.label(text));
-        chip.carpetGUI$tooltip(Component.literal(bot.name() + " " + state));
+        chip.carpetGUI$tooltip(Component.literal(displayName(bot) + " " + state));
         chip.carpetGUI$mouseDown().subscribe((MouseDown) (event, doubled) -> {
             if (event.button() != 0) {
                 return false;
@@ -957,12 +1077,12 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 - Minecraft.getInstance().font.width("● ")
                 - Minecraft.getInstance().font.width(" " + state);
         MutableComponent nameText = colored("● ", botDotColor(bot));
-        nameText.append(colored(truncate(bot.name(), nameBudget), UITheme.TEXT_PRIMARY));
+        nameText.append(colored(truncate(displayName(bot), nameBudget), UITheme.TEXT_PRIMARY));
         nameText.append(colored(" " + state, UITheme.TEXT_SECONDARY));
         LabelComponent name = UIComponents.label(nameText);
         name.color(Color.ofArgb(UITheme.TEXT_PRIMARY));
-        if (Minecraft.getInstance().font.width(bot.name()) > nameBudget) {
-            name.tooltip(Component.literal(bot.name()));
+        if (Minecraft.getInstance().font.width(displayName(bot)) > nameBudget) {
+            name.tooltip(Component.literal(displayName(bot)));
         }
         row.child(name);
 
@@ -1056,7 +1176,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             // Brand-new single summon: single group (an existing record
             // keeps its own group, handled by shownBots dedupe).
             this.optimisticBots.putIfAbsent(name, new FakePlayersSyncPayload.BotInfo(
-                    name, false, 0, 0, 0, "", 0, 0, "", 0, 0, false));
+                    name, false, 0, 0, 0, "", 0, 0, "", 0, 0, false, "", ""));
         }
         rebuildList();
         sendAction(name, FakePlayerActionPayload.ACTION_SPAWN, 0, false);
@@ -1101,6 +1221,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         this.inventoryContent.child(truncatedLabel(title, availWidth(), UITheme.ACCENT));
         this.inventoryContent.child(wrappingLabel(
                 Component.translatable("gui.bots.transfer_hint"), UITheme.TEXT_SECONDARY));
+        buildBotRemarkEditor();
 
         if (!this.inventory.online()) {
             this.inventoryContent.child(wrappingLabel(
@@ -1133,6 +1254,40 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             this.inventoryContent.child(gridRow(this.inventory.playerSlots(), 9 + row * 9, false, size));
         }
         this.inventoryContent.child(gridRow(this.inventory.playerSlots(), 0, false, size));
+    }
+
+    /** Bot remark editor in the detail panel (persisted server-side). */
+    private void buildBotRemarkEditor() {
+        String botName = this.inventory.name();
+        FakePlayersSyncPayload.BotInfo bot = findBot(botName);
+        String current = bot == null || bot.remark() == null ? "" : bot.remark();
+        FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+        row.gap(4);
+        row.verticalAlignment(VerticalAlignment.CENTER);
+        int labelW = Minecraft.getInstance().font.width(
+                Component.translatable("gui.bots.remark").getString()) + 4;
+        row.child(UIComponents.label(colored(
+                Component.translatable("gui.bots.remark").getString(), UITheme.TEXT_PRIMARY)));
+        int boxW = Math.max(60, availWidth() - labelW - 52);
+        TextBoxComponent box = UIComponents.textBox(Sizing.fixed(boxW));
+        box.setMaxLength(32);
+        box.setValue(botName.equals(this.remarkDraftBot) && this.remarkDraft != null
+                ? this.remarkDraft : current);
+        box.setSuggestion(Component.translatable("gui.bots.remark_hint").getString());
+        box.onChanged().subscribe((TextBoxComponent.OnChanged) value -> {
+            this.remarkDraftBot = botName;
+            this.remarkDraft = value;
+        });
+        row.child(box);
+        row.child(fixedBtn(Component.translatable("gui.bots.save"), 44, 16,
+                UITheme.TEXT_PRIMARY, () -> {
+                    this.remarkDraft = null;
+                    this.remarkDraftBot = null;
+                    sendTextAction(botName,
+                            FakePlayerActionPayload.ACTION_SET_BOT_REMARK,
+                            box.getValue().trim());
+                }));
+        this.inventoryContent.child(row);
     }
 
     private void buildBatchButtons() {
@@ -1376,7 +1531,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 refreshed = true;
             } else if (Minecraft.getInstance().getConnection() != null) {
                 CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload(
-                        botName, FakePlayerActionPayload.ACTION_DRAG_DISTRIBUTE, 0, right, slots));
+                        botName, FakePlayerActionPayload.ACTION_DRAG_DISTRIBUTE, 0, right, slots, ""));
             }
         }
         // Shift-sweep already transferred slot by slot while sweeping;
@@ -1403,7 +1558,9 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     public void onSync(FakePlayersSyncPayload payload) {
         List<FakePlayersSyncPayload.BotInfo> previous = this.bots;
+        List<FakePlayersSyncPayload.GroupInfo> previousGroups = this.groups;
         this.bots = new ArrayList<>(payload.bots());
+        this.groups = new ArrayList<>(payload.groups());
         // Confirm optimistic states against the authoritative list.
         boolean pendingChanged = false;
         for (FakePlayersSyncPayload.BotInfo bot : this.bots) {
@@ -1417,7 +1574,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         showNotice(payload.noticeKey(), payload.noticeArg());
         // Polling re-sends the same list every second; only rebuild when
         // something actually changed so scroll/hover state is untouched.
-        if (pendingChanged || !this.bots.equals(previous)) {
+        if (pendingChanged || !this.bots.equals(previous) || !this.groups.equals(previousGroups)) {
             rebuildList();
             // Known records changed under the open popup: refresh its
             // auto-name preview so it never promises a taken name.
@@ -1484,17 +1641,20 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         // server) for optimistic pending rows; the sync burst confirms
         // or drops them.
         if (name.matches(".*[,;\\s*].*") || name.matches("[A-Za-z_][A-Za-z0-9_]*[0-9]+-[0-9]+")) {
-            // Typed batch format stays as a hidden bonus; new names land
-            // in the batch group, existing records keep their group.
+            // Typed batch format stays as a hidden bonus; it creates a
+            // new 小组 like the popup does.
+            this.pendingGroup = new FakePlayersSyncPayload.GroupInfo("pending",
+                    Component.translatable("gui.bots.group_new").getString(), "",
+                    System.currentTimeMillis());
             for (String botName : expandBatchNames(name)) {
                 this.pendingKill.remove(botName);
                 this.pendingSpawn.put(botName, this.tickCounter + 160);
                 if (this.bots.stream().noneMatch(bot -> bot.name().equals(botName))) {
                     this.optimisticBots.putIfAbsent(botName, new FakePlayersSyncPayload.BotInfo(
-                            botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true));
+                            botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true, "pending", ""));
                 }
             }
-            this.batchCollapsed = false;
+            
             rebuildList();
             sendAction(name, FakePlayerActionPayload.ACTION_BATCH_SPAWN, 0, false);
             return;
@@ -1503,27 +1663,27 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     /** All-online scoped to one group; the other group is untouched. */
-    private void spawnAllGroup(boolean batch) {
+    private void spawnAllGroup(String groupId) {
         for (FakePlayersSyncPayload.BotInfo bot : this.bots) {
-            if (bot.batch() == batch && !bot.online()) {
+            if (groupId.equals(bot.groupId()) && !bot.online()) {
                 this.pendingKill.remove(bot.name());
                 this.pendingSpawn.put(bot.name(), this.tickCounter + 160);
             }
         }
         rebuildList();
-        sendGlobalAction(FakePlayerActionPayload.ACTION_SPAWN_ALL, batch ? 1 : 0);
+        sendTextAction(groupId, FakePlayerActionPayload.ACTION_SPAWN_ALL, "");
     }
 
     /** All-offline scoped to one group; the other group is untouched. */
-    private void killAllGroup(boolean batch) {
+    private void killAllGroup(String groupId) {
         for (FakePlayersSyncPayload.BotInfo bot : this.bots) {
-            if (bot.batch() == batch && bot.online()) {
+            if (groupId.equals(bot.groupId()) && bot.online()) {
                 this.pendingSpawn.remove(bot.name());
                 this.pendingKill.put(bot.name(), this.tickCounter + 160);
             }
         }
         rebuildList();
-        sendGlobalAction(FakePlayerActionPayload.ACTION_KILL_ALL, batch ? 1 : 0);
+        sendTextAction(groupId, FakePlayerActionPayload.ACTION_KILL_ALL, "");
     }
 
     // ------------------------------------------------------- batch popup
@@ -1665,6 +1825,9 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             return;
         }
         this.lastBatchCount = count;
+        this.pendingGroup = new FakePlayersSyncPayload.GroupInfo("pending",
+                Component.translatable("gui.bots.group_new").getString(), "",
+                System.currentTimeMillis());
         // Optimistic batch-group rows for the previewed names; the sync
         // burst confirms them (or the server's shifted names replace
         // them and these expire).
@@ -1673,10 +1836,10 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             this.pendingSpawn.put(botName, this.tickCounter + 160);
             if (this.bots.stream().noneMatch(bot -> bot.name().equals(botName))) {
                 this.optimisticBots.putIfAbsent(botName, new FakePlayersSyncPayload.BotInfo(
-                        botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true));
+                        botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true, "pending", ""));
             }
         }
-        this.batchCollapsed = false;
+        
         hideBatchPopup();
         rebuildList();
         sendGlobalAction(FakePlayerActionPayload.ACTION_BATCH_SPAWN_AUTO, count);
@@ -1776,7 +1939,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             return;
         }
         CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload(
-                botName, FakePlayerActionPayload.ACTION_TRANSFER_BATCH, 0, false, slots));
+                botName, FakePlayerActionPayload.ACTION_TRANSFER_BATCH, 0, false, slots, ""));
         scheduleRefresh();
     }
 

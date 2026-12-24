@@ -204,7 +204,7 @@
   "gui.bots.spawn_all": "全部上线",
   "gui.bots.kill_all": "全部下线",
   "gui.bots.batch_summon": "批量召唤",
-  "gui.bots.batch_hint": "只填数量，名字自动生成并避开已有记录；与在线真人重名时服务器自动顺延。假人会放在「批量假人」组。",
+  "gui.bots.batch_hint": "只填数量，名字自动生成并避开已有记录；每次批量召唤创建一个新小组（最多 20 个小组，每组最多 20 个）。",
   "gui.bots.batch_count": "数量",
   "gui.bots.batch_preview": "将召唤：%s",
   "gui.bots.batch_count_invalid": "数量需在 1–20 之间",
@@ -226,5 +226,16 @@
   "gui.rulegroups.confirm_custom.body": "该规则组包含 %s 条不是普通规则设置的命令：",
   "gui.rulegroups.confirm_custom.execute": "仍然执行",
   "gui.tip.remove_default": "(移除默认) ",
-  "gui.tip.command_sent": "已发送：%s（服务器拒绝时见聊天提示）"
+  "gui.tip.command_sent": "已发送：%s（服务器拒绝时见聊天提示）",
+  "gui.bots.remark": "备注",
+  "gui.bots.remark_hint": "备注（可空）",
+  "gui.bots.save": "保存",
+  "gui.bots.group_remark_title": "%s 的备注",
+  "gui.bots.delete_group": "删除组",
+  "gui.bots.delete_group_confirm": "删除 %s？组内假人记录会一并删除，在线的会下线。",
+  "gui.bots.group_new": "新小组",
+  "gui.bots.notice.remark_saved": "备注已保存",
+  "gui.bots.notice.group_not_found": "小组不存在",
+  "gui.bots.notice.group_deleted": "已删除 %s",
+  "gui.bots.notice.group_full": "小组已满（%s 个），先删除一个小组"
 }

@@ -10,12 +10,13 @@ import ml.mypals.carpetgui.ui.core.Surface;
  * neutral gray or a white/black alpha overlay, so the only hue on screen is
  * the accent and the semantic colors.
  *
- * Layering (beta.5 feedback: the old stack read as a very dark, low-
- * contrast translucent slab, so every tier moved up a step — lighter
- * neutral grays, higher opacity, stronger borders/text):
- *  - BG_SCREEN is a light veil over the game; the game stays visible.
- *  - BG_PANEL (85% #3C3C3C) over that veil lands as a solid mid-gray
- *    acrylic that white text reads clearly against, even over snow/sky.
+ * Layering (beta.8: user asked 80% transparent / 20% blur):
+ *  - BG_SCREEN is a very light veil; the game stays clearly visible.
+ *  - BG_PANEL is #383838 at 20% opacity (80% transparent). Vanilla blur
+ *    is all-or-nothing with no strength control, and full blur was far
+ *    too strong, so blur stays OFF; the frosted feel comes from this
+ *    tint plus slightly darker translucent cards (BG_ROW) under bright
+ *    text and brighter hairline borders.
  *  - Rows/hover are white-alpha "subtle fills" (WinUI style): they lift
  *    whatever is underneath instead of painting another opaque gray.
  *  - Flyouts/dialogs float over content, so they are near-opaque.
@@ -31,16 +32,16 @@ public final class UITheme {
     // ── Backgrounds (all ARGB, neutral gray / alpha overlays) ────────────
     /** Full-screen veil behind the window. Deliberately translucent so the
      *  game (blurred on 1.20.5+) shows through the acrylic. */
-    public static final int BG_SCREEN = 0x262E2E2E;
-    /** Main window / panel acrylic tint: #3C3C3C at 85%. */
-    public static final int BG_PANEL = 0x66383838;
-    /** Floating flyout (dropdown): #444444 at 94% — floats over content,
+    public static final int BG_SCREEN = 0x142E2E2E;
+    /** Main window acrylic tint: #383838 at 20% (80% transparent). */
+    public static final int BG_PANEL = 0x33383838;
+    /** Floating flyout (dropdown): #3A3A3A at 55% — floats over content,
      *  so it must stay readable without the screen veil under it. */
-    public static final int BG_FLYOUT = 0xB33A3A3A;
+    public static final int BG_FLYOUT = 0x8C3A3A3A;
     /** Modal dialog acrylic: same tier as flyout. */
-    public static final int BG_DIALOG = 0xB33A3A3A;
+    public static final int BG_DIALOG = 0x8C3A3A3A;
     /** A row inside a panel: white subtle fill, 10%. */
-    public static final int BG_ROW = 0x40282828;
+    public static final int BG_ROW = 0x59282828;
     /** Hover state: white subtle fill, 20% — clearly above BG_ROW. */
     public static final int BG_HOVER = 0x33FFFFFF;
     /** Selected state: Windows blue at 40% over the panel, so the active
@@ -48,15 +49,15 @@ public final class UITheme {
     public static final int BG_SELECTED = 0x664CC2FF;
     /** Inset wells: search box, inputs, scroll areas. #2E2E2E at 55%:
      *  a step darker than the panel (recessed) without going near-black. */
-    public static final int BG_INSET = 0x59222222;
+    public static final int BG_INSET = 0x40222222;
     /** Translucent scrim behind modal dialogs: black at 50%. */
     public static final int BG_SCRIM = 0x80000000;
 
     // ── Borders: hairline translucent white + brighter top highlight ─────
     /** Resting 1px border: white at 30%. */
-    public static final int BORDER_SUBTLE = 0x4DFFFFFF;
+    public static final int BORDER_SUBTLE = 0x66FFFFFF;
     /** Top-edge highlight line: white at 50%. */
-    public static final int BORDER_HIGHLIGHT = 0x80FFFFFF;
+    public static final int BORDER_HIGHLIGHT = 0x99FFFFFF;
     /** Focus / checked outline: Windows blue at 90%. */
     public static final int BORDER_ACCENT = 0xE64CC2FF;
 

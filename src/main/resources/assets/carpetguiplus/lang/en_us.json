@@ -204,7 +204,7 @@
   "gui.bots.spawn_all": "Spawn all",
   "gui.bots.kill_all": "Kill all",
   "gui.bots.batch_summon": "Batch summon",
-  "gui.bots.batch_hint": "Count only — names are auto-generated, avoiding existing records; the server shifts past online real players. Bots go in the Batch bots group.",
+  "gui.bots.batch_hint": "Count only; names are auto-generated. Each batch summon creates a new group (max 20 groups, 20 bots each).",
   "gui.bots.batch_count": "Count",
   "gui.bots.batch_preview": "Will summon: %s",
   "gui.bots.batch_count_invalid": "Count must be between 1 and 20",
@@ -226,5 +226,16 @@
   "gui.rulegroups.confirm_custom.body": "This group contains %s command(s) that are not plain rule settings:",
   "gui.rulegroups.confirm_custom.execute": "Run anyway",
   "gui.tip.remove_default": "(Remove default) ",
-  "gui.tip.command_sent": "Sent: %s (server rejection shows in chat)"
+  "gui.tip.command_sent": "Sent: %s (server rejection shows in chat)",
+  "gui.bots.remark": "Remark",
+  "gui.bots.remark_hint": "Remark (optional)",
+  "gui.bots.save": "Save",
+  "gui.bots.group_remark_title": "Remark for %s",
+  "gui.bots.delete_group": "Delete group",
+  "gui.bots.delete_group_confirm": "Delete %s? Its bot records are removed and online bots recalled.",
+  "gui.bots.group_new": "New group",
+  "gui.bots.notice.remark_saved": "Remark saved",
+  "gui.bots.notice.group_not_found": "Group not found",
+  "gui.bots.notice.group_deleted": "Deleted %s",
+  "gui.bots.notice.group_full": "Group limit reached (%s); delete a group first"
 }

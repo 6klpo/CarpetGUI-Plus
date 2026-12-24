@@ -26,6 +26,10 @@ public class FakePlayerRecord {
      * set once at creation and never moved between groups afterwards.
      */
     public boolean batch;
+    /** Batch group id ("" = single/manual). Old records load as "". */
+    public String groupId = "";
+    /** User remark, max 32 chars, "" = none. */
+    public String remark = "";
 
     public FakePlayerRecord(String name) {
         this.name = name;
@@ -44,6 +48,8 @@ public class FakePlayerRecord {
         obj.addProperty("lastJoin", lastJoin);
         obj.addProperty("lastLeave", lastLeave);
         obj.addProperty("batch", batch);
+        obj.addProperty("groupId", groupId == null ? "" : groupId);
+        obj.addProperty("remark", remark == null ? "" : remark);
         return obj;
     }
 
@@ -66,6 +72,8 @@ public class FakePlayerRecord {
         record.lastJoin = getLong(obj, "lastJoin");
         record.lastLeave = getLong(obj, "lastLeave");
         record.batch = getBoolean(obj, "batch");
+        record.groupId = getString(obj, "groupId", "");
+        record.remark = getString(obj, "remark", "");
         return record;
     }
 
@@ -105,6 +113,7 @@ public class FakePlayerRecord {
 
     public FakePlayersSyncPayload.BotInfo toBotInfo(boolean online) {
         return new FakePlayersSyncPayload.BotInfo(name, online, x, y, z, dimension,
-                yaw, pitch, gameMode, lastJoin, lastLeave, batch);
+                yaw, pitch, gameMode, lastJoin, lastLeave, batch,
+                groupId == null ? "" : groupId, remark == null ? "" : remark);
     }
 }
