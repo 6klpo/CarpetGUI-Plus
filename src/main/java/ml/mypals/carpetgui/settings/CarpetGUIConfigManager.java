@@ -2,7 +2,6 @@ package ml.mypals.carpetgui.settings;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -24,23 +23,17 @@ public class CarpetGUIConfigManager {
    private static final Path UI_CONFIG_FILE;
    public static final int MAX_RECENT_RULES = 30;
    public static final int MAX_SEARCH_HISTORY = 10;
-   public static final int DEFAULT_MENU_SIZE = 100;
-   public static final int MIN_MENU_SIZE = 50;
-   public static final int MAX_MENU_SIZE = 100;
-   public static final int DEFAULT_CATEGORY_PANEL_WIDTH = 34;
-   public static final int MIN_CATEGORY_PANEL_WIDTH = 20;
-   public static final int MAX_CATEGORY_PANEL_WIDTH = 50;
-   public static int menuWidth = DEFAULT_MENU_SIZE;
-   public static int menuHeight = DEFAULT_MENU_SIZE;
-   public static int categoryPanelWidth = DEFAULT_CATEGORY_PANEL_WIDTH;
+   // Fixed small window (the former "window" preset): there is no settings
+   // panel and no fullscreen mode anymore, so these are internal constants,
+   // not user options. Stale menuWidth/menuHeight/uiScale keys left in an
+   // old ui.properties are ignored on load (see loadUiConfig), so a
+   // previously persisted fullscreen size cannot stick.
+   public static final int DEFAULT_MENU_WIDTH = 72;
+   public static final int DEFAULT_MENU_HEIGHT = 70;
+   public static final int menuWidth = DEFAULT_MENU_WIDTH;
+   public static final int menuHeight = DEFAULT_MENU_HEIGHT;
    public static final int DEFAULT_UI_SCALE = 100;
-   public static final int MIN_UI_SCALE = 50;
-   public static final int MAX_UI_SCALE = 150;
-   public static int uiScale = DEFAULT_UI_SCALE;
-   public static final int DEFAULT_INPUT_WIDTH = 65;
-   public static final int MIN_INPUT_WIDTH = 30;
-   public static final int MAX_INPUT_WIDTH = 80;
-   public static int inputWidth = DEFAULT_INPUT_WIDTH;
+   public static final int uiScale = DEFAULT_UI_SCALE;
    /** Max characters kept per search-history entry (read and write both enforce it). */
    public static final int MAX_SEARCH_TERM_LENGTH = 100;
    /** Serializes config-file read/modify/write cycles (search history, UI config, seed merge). */
@@ -213,11 +206,11 @@ public class CarpetGUIConfigManager {
    public static void loadUiConfig() {
       synchronized (FILE_LOCK) {
          Properties props = readUiProperties();
-         menuWidth = clamp(readInt(props, "menuWidth", DEFAULT_MENU_SIZE), MIN_MENU_SIZE, DEFAULT_MENU_SIZE);
-         menuHeight = clamp(readInt(props, "menuHeight", DEFAULT_MENU_SIZE), MIN_MENU_SIZE, DEFAULT_MENU_SIZE);
-         categoryPanelWidth = clamp(readInt(props, "categoryPanelWidth", DEFAULT_CATEGORY_PANEL_WIDTH), MIN_CATEGORY_PANEL_WIDTH, MAX_CATEGORY_PANEL_WIDTH);
-         setUiScale(readInt(props, "uiScale", DEFAULT_UI_SCALE));
-         inputWidth = clamp(readInt(props, "inputWidth", DEFAULT_INPUT_WIDTH), MIN_INPUT_WIDTH, MAX_INPUT_WIDTH);
+         // Window size and UI scale are fixed internal defaults now; only
+         // the (hand-editable) rule language is read from ui.properties.
+         // Any stale menuWidth/menuHeight/uiScale/categoryPanelWidth/
+         // inputWidth keys from older versions are simply ignored.
+         OwoUIAdapter.setGlobalScale((float)DEFAULT_UI_SCALE / 100.0F);
          ruleLanguage = normalizeRuleLanguage(props.getProperty("ruleLanguage"));
       }
    }
@@ -262,84 +255,6 @@ public class CarpetGUIConfigManager {
          ruleLanguage = normalizeRuleLanguage(readUiProperties().getProperty("ruleLanguage"));
          return ruleLanguage;
       }
-   }
-
-   public static void saveUiConfig() {
-      synchronized (FILE_LOCK) {
-         // Start from the existing file so hand-added keys (ruleLanguage,
-         // ...) survive a UI-settings save. (A stale autoTranslate key from
-         // older versions is simply carried along and ignored.)
-         Properties props = readUiProperties();
-         props.setProperty("menuWidth", String.valueOf(menuWidth));
-         props.setProperty("menuHeight", String.valueOf(menuHeight));
-         props.setProperty("categoryPanelWidth", String.valueOf(categoryPanelWidth));
-         props.setProperty("uiScale", String.valueOf(uiScale));
-         props.setProperty("inputWidth", String.valueOf(inputWidth));
-         props.setProperty("ruleLanguage", ruleLanguage);
-
-         try {
-            if (!Files.exists(CarpetGUI_DIR, new LinkOption[0])) {
-               Files.createDirectories(CarpetGUI_DIR);
-            }
-
-            try (Writer writer = Files.newBufferedWriter(UI_CONFIG_FILE)) {
-               props.store(writer, "CarpetGUI UI Configuration (sizes are percentages; "
-                       + "ruleLanguage sets the rule display language, default zh_cn)");
-            }
-         } catch (IOException e) {
-            CarpetGUI.LOGGER.error("CarpetGUI Plus config error", e);
-         }
-      }
-   }
-
-   // Setters only update memory; callers save once the user is done (e.g. slider released).
-   /** T9: preset switch — fullscreen (100/100) or centered window (86/84), persisted. */
-   public static void setMenuSize(int widthPercent, int heightPercent) {
-      menuWidth = clamp(widthPercent, MIN_MENU_SIZE, MAX_MENU_SIZE);
-      menuHeight = clamp(heightPercent, MIN_MENU_SIZE, MAX_MENU_SIZE);
-      saveUiConfig();
-   }
-
-   public static void setMenuWidth(int value) {
-      menuWidth = clamp(value, MIN_MENU_SIZE, DEFAULT_MENU_SIZE);
-   }
-
-   public static void setMenuHeight(int value) {
-      menuHeight = clamp(value, MIN_MENU_SIZE, DEFAULT_MENU_SIZE);
-   }
-
-   public static void setCategoryPanelWidth(int value) {
-      categoryPanelWidth = clamp(value, MIN_CATEGORY_PANEL_WIDTH, MAX_CATEGORY_PANEL_WIDTH);
-   }
-
-   public static void setUiScale(int value) {
-      uiScale = clamp(value, MIN_UI_SCALE, MAX_UI_SCALE);
-      OwoUIAdapter.setGlobalScale((float)uiScale / 100.0F);
-   }
-
-   public static void setInputWidth(int value) {
-      inputWidth = clamp(value, MIN_INPUT_WIDTH, MAX_INPUT_WIDTH);
-   }
-
-   public static void resetUiConfig() {
-      menuWidth = DEFAULT_MENU_SIZE;
-      menuHeight = DEFAULT_MENU_SIZE;
-      categoryPanelWidth = DEFAULT_CATEGORY_PANEL_WIDTH;
-      setUiScale(DEFAULT_UI_SCALE);
-      inputWidth = DEFAULT_INPUT_WIDTH;
-      saveUiConfig();
-   }
-
-   private static int readInt(Properties props, String key, int fallback) {
-      try {
-         return Integer.parseInt(props.getProperty(key, String.valueOf(fallback)).trim());
-      } catch (NumberFormatException e) {
-         return fallback;
-      }
-   }
-
-   private static int clamp(int value, int min, int max) {
-      return Math.max(min, Math.min(max, value));
    }
 
    public static Path getFavoriteRulesConfigPath() {

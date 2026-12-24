@@ -303,13 +303,16 @@ public class FakePlayerManager {
         return bots;
     }
 
-    /** Groups in creation order, for the sync payload. */
+    /** Groups in creation order (name tie-break), for the sync payload. */
     public List<FakePlayersSyncPayload.GroupInfo> listGroups() {
         List<FakePlayersSyncPayload.GroupInfo> out = new ArrayList<>();
         for (Group group : groups.values()) {
             out.add(new FakePlayersSyncPayload.GroupInfo(group.id, group.name,
                     group.remark == null ? "" : group.remark, group.created));
         }
+        out.sort(Comparator.comparingLong(FakePlayersSyncPayload.GroupInfo::created)
+                .thenComparing(FakePlayersSyncPayload.GroupInfo::name,
+                        FakePlayerManager::naturalCompare));
         return out;
     }
 
@@ -343,7 +346,17 @@ public class FakePlayerManager {
                 j++;
             }
         }
-        return (a.length() - i) - (b.length() - j);
+        int cmp = (a.length() - i) - (b.length() - j);
+        // Exact-name tie-break (bot01 vs bot1, case variants): order must
+        // never depend on record insertion/creation order.
+        return cmp != 0 ? cmp : a.compareTo(b);
+    }
+
+    /** N for a botN name (any case), or 0 for other names. */
+    private static long botNumber(String name) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?i)^bot([0-9]{1,13})$").matcher(name == null ? "" : name);
+        return matcher.matches() ? Long.parseLong(matcher.group(1)) : 0;
     }
 
     /** Remark sanitation: strip controls/formatting, trim, cap 32 chars. */
@@ -533,23 +546,31 @@ public class FakePlayerManager {
 
     /**
      * Batch summon by count only (the GUI popup asks nothing else): names
-     * are auto-generated as bot + the next free numbers, skipping every
-     * existing record and every online player (real or fake), so the full
-     * requested count is queued whenever possible. New records are marked
-     * batch and land in the batch group.
+     * continue after the largest existing botN number across every record
+     * and online player (single bot1-bot3 -> batch bot4..bot23), never
+     * filling gaps below it, so each 小组 is one clean sequential run and
+     * its numbers never interleave with the single list. New records are
+     * marked batch and land in the new group.
      */
     public BatchResult batchSpawnAuto(ServerPlayer requester, int count) {
         int wanted = Math.max(1, Math.min(MAX_BATCH, count));
         Set<String> taken = new HashSet<>();
+        long next = 1;
         for (String recorded : records.keySet()) {
             taken.add(recorded.toLowerCase(Locale.ROOT));
+            next = Math.max(next, botNumber(recorded) + 1);
         }
         for (ServerPlayer online : server.getPlayerList().getPlayers()) {
-            taken.add(online.getName().getString().toLowerCase(Locale.ROOT));
+            String onlineName = online.getName().getString();
+            taken.add(onlineName.toLowerCase(Locale.ROOT));
+            next = Math.max(next, botNumber(onlineName) + 1);
         }
         List<String> names = new ArrayList<>(wanted);
-        for (int n = 1; names.size() < wanted; n++) {
+        for (long n = next; names.size() < wanted; n++) {
             String candidate = "bot" + n;
+            if (candidate.length() > 16) {
+                break;
+            }
             if (taken.add(candidate)) {
                 names.add(candidate);
             }
@@ -592,6 +613,7 @@ public class FakePlayerManager {
                 names.add(record.name);
             }
         }
+        names.sort(FakePlayerManager::naturalCompare);
         for (int i = 0; i < names.size(); i++) {
             String name = names.get(i);
             scheduleDelayed(i * 100L, () -> kill(name));
@@ -609,8 +631,12 @@ public class FakePlayerManager {
      * single bot (or vice versa) never moves it. The notice argument is
      * "queued/skipped/rejected".
      */
-    private BatchResult queueSpawns(ServerPlayer requester, List<String> names, int rejected,
+    private BatchResult queueSpawns(ServerPlayer requester, List<String> givenNames, int rejected,
                                     String groupId) {
+        // Stagger joins in natural numeric order, never spec/record
+        // insertion order, so members appear bot4, bot5, ... in sequence.
+        List<String> names = new ArrayList<>(givenNames);
+        names.sort(FakePlayerManager::naturalCompare);
         boolean batch = groupId != null && !groupId.isEmpty();
         int queued = 0;
         int skipped = 0;

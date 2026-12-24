@@ -11,6 +11,7 @@ import ml.mypals.carpetgui.ui.core.OwoUIGraphics;
 import ml.mypals.carpetgui.ui.core.Size;
 import ml.mypals.carpetgui.ui.core.Sizing;
 import ml.mypals.carpetgui.ui.util.EventStream;
+import ml.mypals.carpetgui.ui.theme.UITheme;
 import ml.mypals.carpetgui.ui.util.Observable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
@@ -41,6 +42,16 @@ public class TextBoxComponent extends EditBox {
 
    protected TextBoxComponent(Sizing horizontalSizing) {
       super(Minecraft.getInstance().font, 0, 0, 0, 0, Component.empty());
+      // beta.9: never use the vanilla bordered EditBox look — it paints a
+      // solid-black slab with a gray outline over the acrylic panel, and
+      // no caller ever turned it off, so every search/input box was a
+      // black bar. Unbordered, vanilla draws only text/cursor/suggestion;
+      // VanillaWidgetComponent paints the translucent BG_TEXTBOX fill and
+      // the faint focus underline behind it. Content height becomes the
+      // 9px text line (VanillaWidgetComponent), which parent rows center.
+      super.setBordered(false);
+      this.setTextColor(UITheme.TEXT_PRIMARY);
+      this.setTextColorUneditable(UITheme.TEXT_MUTED);
       this.textValue.observe(str -> this.changedEvents.sink().onChanged(str));
       this.sizing(horizontalSizing, Sizing.content());
       this.showsBackground.observe((a) -> this.carpetGUI$widgetWrapper().notifyParentIfMounted());
@@ -58,7 +69,7 @@ public class TextBoxComponent extends EditBox {
    // the full text is kept in this.suggestion and re-clipped on inflate
    // when the width changes.
    private String clippedSuggestion() {
-      int inner = this.getWidth() - 12;
+      int inner = this.getWidth() - (((EditBoxAccessor)this).carpetGUI$bordered() ? 12 : 4);
       if (inner <= 0 || this.suggestion.isEmpty()
             || Minecraft.getInstance().font.width(this.suggestion) <= inner) {
          return this.suggestion;
@@ -173,9 +184,14 @@ public class TextBoxComponent extends EditBox {
       //?}
    }
 
+   /**
+    * Kept for API compatibility, but the vanilla bordered background
+    * (solid black + outline) is never re-enabled — see constructor.
+    * The translucent fill is painted by VanillaWidgetComponent instead.
+    */
    public void setBordered(boolean drawsBackground) {
-      super.setBordered(drawsBackground);
-      this.showsBackground.set(drawsBackground);
+      super.setBordered(false);
+      this.showsBackground.set(false);
    }
 
    public EventStream<OnChanged> onChanged() {

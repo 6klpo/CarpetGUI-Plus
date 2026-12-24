@@ -13,6 +13,7 @@ import ml.mypals.carpetgui.ui.core.ParentUIComponent;
 import ml.mypals.carpetgui.ui.core.Size;
 import ml.mypals.carpetgui.ui.core.Sizing;
 import ml.mypals.carpetgui.ui.core.UIComponent;
+import ml.mypals.carpetgui.ui.theme.UITheme;
 //? if >=1.21.9 {
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -33,7 +34,7 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    protected int scrollStep = 0;
    protected int fixedScrollbarLength = 0;
    protected double lastScrollbarLength = (double)0.0F;
-   protected Scrollbar scrollbar = ScrollContainer.Scrollbar.flat(Color.ofArgb(-1610612736));
+   protected Scrollbar scrollbar = ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.SCROLLBAR_THUMB));
    protected int scrollbarThiccness = 3;
    protected long lastScrollbarInteractTime = 0L;
    protected int scrollbarOffset = 0;
@@ -344,7 +345,10 @@ public class ScrollContainer<C extends UIComponent> extends BaseParentUIComponen
    }
 
    public ScrollContainer<C> scrollbarThiccness(int scrollbarThiccness) {
-      this.scrollbarThiccness = Math.max(0, scrollbarThiccness);
+      // beta.9: cap at 3px — callers asked for 5/10px bright bars; the
+      // thumb is now a thin neutral line shown only on scroll/hover
+      // (Scrollbar.flat fade). isInScrollbar keeps a >=6px grab zone.
+      this.scrollbarThiccness = Math.max(0, Math.min(3, scrollbarThiccness));
       return this;
    }
 

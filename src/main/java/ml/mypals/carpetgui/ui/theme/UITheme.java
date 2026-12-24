@@ -10,20 +10,22 @@ import ml.mypals.carpetgui.ui.core.Surface;
  * neutral gray or a white/black alpha overlay, so the only hue on screen is
  * the accent and the semantic colors.
  *
- * Layering (beta.8: user asked 80% transparent / 20% blur):
+ * Layering (beta.8: user asked 80% transparent / 20% blur; beta.9:
+ * borders hidden, separation by fill contrast only):
  *  - BG_SCREEN is a very light veil; the game stays clearly visible.
  *  - BG_PANEL is #383838 at 20% opacity (80% transparent). Vanilla blur
  *    is all-or-nothing with no strength control, and full blur was far
  *    too strong, so blur stays OFF; the frosted feel comes from this
  *    tint plus slightly darker translucent cards (BG_ROW) under bright
- *    text and brighter hairline borders.
+ *    text. No visible outlines anywhere (see BORDER_* below).
  *  - Rows/hover are white-alpha "subtle fills" (WinUI style): they lift
  *    whatever is underneath instead of painting another opaque gray.
  *  - Flyouts/dialogs float over content, so they are near-opaque.
  *
- * Accent discipline: ACCENT marks selection, switches and focus only.
- * Borders are hairline translucent white; the top edge gets a brighter
- * highlight line (the acrylic "light catching the edge" cue).
+ * Accent discipline: ACCENT marks selection, switches and focus only,
+ * via fills — beta.9 removed visible borders, so BORDER_* are kept
+ * near-invisible (alpha <= 0x14) purely so existing acrylic/outline
+ * call sites paint nothing perceptible; hierarchy is fill contrast.
  */
 public final class UITheme {
     private UITheme() {
@@ -47,19 +49,39 @@ public final class UITheme {
     /** Selected state: Windows blue at 40% over the panel, so the active
      *  tab/category reads at a glance instead of blending into hover. */
     public static final int BG_SELECTED = 0x664CC2FF;
-    /** Inset wells: search box, inputs, scroll areas. #2E2E2E at 55%:
-     *  a step darker than the panel (recessed) without going near-black. */
+    /** Inset wells: search row, scroll areas. A step darker than the
+     *  panel (recessed) without going near-black. */
     public static final int BG_INSET = 0x40222222;
+    /** Text-box fill (beta.9): white at 8% over the panel/inset — the
+     *  vanilla EditBox solid-black bordered background is disabled in
+     *  TextBoxComponent and replaced by this translucent acrylic lift,
+     *  painted by VanillaWidgetComponent behind the text. */
+    public static final int BG_TEXTBOX = 0x14FFFFFF;
+    /** Focus cue for text boxes: a faint accent underline only. */
+    public static final int TEXTBOX_FOCUS_UNDERLINE = 0x994CC2FF;
+    /** Scrollbar thumb (beta.9): neutral white at 30%, 2-3px, no blue.
+     *  ScrollContainer.Scrollbar.flat fades it out ~750ms after the last
+     *  scroll/hover/drag, so at rest it is invisible. */
+    public static final int SCROLLBAR_THUMB = 0x4DFFFFFF;
+    /** Slider track: white at 20%. (Was BORDER_SUBTLE, which beta.9 made
+     *  near-invisible — the track itself must stay readable.) */
+    public static final int SLIDER_TRACK = 0x33FFFFFF;
     /** Translucent scrim behind modal dialogs: black at 50%. */
     public static final int BG_SCRIM = 0x80000000;
 
-    // ── Borders: hairline translucent white + brighter top highlight ─────
-    /** Resting 1px border: white at 30%. */
-    public static final int BORDER_SUBTLE = 0x66FFFFFF;
-    /** Top-edge highlight line: white at 50%. */
-    public static final int BORDER_HIGHLIGHT = 0x99FFFFFF;
-    /** Focus / checked outline: Windows blue at 90%. */
-    public static final int BORDER_ACCENT = 0xE64CC2FF;
+    // ── Borders: hidden in beta.9 (alpha <= 0x14, near-invisible) ───────
+    // Cards/rows/categories/tabs/buttons separate by fill contrast
+    // (BG_ROW / BG_HOVER / BG_SELECTED), not outlines. These constants
+    // stay so every Surface.acrylic/outline call site keeps compiling
+    // and simply paints (almost) nothing; the window edge is likewise
+    // only this faint. Selection/hover/checked states already change
+    // their fill, so no state relies on a border alone.
+    /** Resting border: white at ~7% — effectively no outline. */
+    public static final int BORDER_SUBTLE = 0x12FFFFFF;
+    /** Top-edge highlight: white at 8% — no visible light-catch line. */
+    public static final int BORDER_HIGHLIGHT = 0x14FFFFFF;
+    /** Selected/hover/checked outline: accent at 8% — fill carries it. */
+    public static final int BORDER_ACCENT = 0x144CC2FF;
 
     // ── Accent: Windows blue, used sparingly (selection/switch/focus) ────
     public static final int ACCENT = 0xFF4CC2FF;

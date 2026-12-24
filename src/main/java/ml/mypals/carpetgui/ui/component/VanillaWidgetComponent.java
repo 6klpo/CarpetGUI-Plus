@@ -11,6 +11,7 @@ import ml.mypals.carpetgui.ui.core.Size;
 import ml.mypals.carpetgui.ui.core.Sizing;
 import ml.mypals.carpetgui.ui.core.UIComponent;
 import ml.mypals.carpetgui.ui.event.UIEvents.*;
+import ml.mypals.carpetgui.ui.theme.UITheme;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -132,6 +133,17 @@ public class VanillaWidgetComponent extends BaseUIComponent {
    }
 
    public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
+      if (this.widget instanceof TextBoxComponent) {
+         // beta.9 acrylic text box: unbordered EditBox draws no
+         // background, so paint the subtle translucent fill here,
+         // padded 4px/3px around the 9px text line (the widget itself
+         // has no inner padding once unbordered). Focus shows only a
+         // faint accent underline along the fill's bottom edge.
+         graphics.fill(this.x - 4, this.y - 3, this.x + this.width + 4, this.y + this.height + 3, UITheme.BG_TEXTBOX);
+         if (this.widget.isFocused()) {
+            graphics.fill(this.x - 4, this.y + this.height + 2, this.x + this.width + 4, this.y + this.height + 3, UITheme.TEXTBOX_FOCUS_UNDERLINE);
+         }
+      }
       //? if <1.20 {
       /*this.widget.render(graphics.pose(), mouseX, mouseY, 0.0F);
       *///?} elif <26.1 {

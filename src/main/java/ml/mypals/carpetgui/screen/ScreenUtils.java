@@ -233,9 +233,9 @@ public class ScreenUtils {
     * {@link #windowWidth}/{@link #windowHeight} (not a bare fill%, which had
     * no pixel floor/ceiling and squeezed or stretched without bound), and
     * the content row fills the height remaining under the tab bar. Because
-    * the size is fixed, it is re-applied on window resize by
-    * {@link #refreshMasterContainer} (called from BaseOwoScreen.init) and on
-    * menu-size/uiScale changes by {@link #applyMenuSize}.
+    * the size is fixed (always the small window; no fullscreen/settings),
+    * it is re-applied on window resize by {@link #refreshMasterContainer}
+    * (called from BaseOwoScreen.init).
     */
    public static Map.Entry<FlowLayout, FlowLayout> makeMasterContainer(int w, int h, FlowLayout root) {
       int screenW = virtualWidth(w);
@@ -265,20 +265,6 @@ public class ScreenUtils {
       if (content != null) {
          content.sizing(Sizing.fill(100), Sizing.fixed(contentHeight(screenH)));
       }
-   }
-
-   /**
-    * Re-applies the fixed master-window size after a menu-size or uiScale
-    * change (SettingsPanel). Reads the current GUI-scaled window size and
-    * converts it to layout pixels; a no-op before the client window exists.
-    */
-   public static void applyMenuSize(FlowLayout outline) {
-      if (outline == null || Minecraft.getInstance() == null || Minecraft.getInstance().getWindow() == null) {
-         return;
-      }
-      int screenW = virtualWidth(Minecraft.getInstance().getWindow().getGuiScaledWidth());
-      int screenH = virtualHeight(Minecraft.getInstance().getWindow().getGuiScaledHeight());
-      applyMasterSize(outline, screenW, screenH);
    }
 
    /**
@@ -429,7 +415,7 @@ public class ScreenUtils {
    public static Surface cardSurface(boolean hover, boolean selected) {
       if (selected) {
          return Surface.acrylic(accentAlpha(hover ? 0x47 : 0x26),
-               hover ? UITheme.BORDER_ACCENT : accentAlpha(0x66),
+               hover ? UITheme.BORDER_ACCENT : accentAlpha(0x14),
                UITheme.BORDER_HIGHLIGHT, CARD_RADIUS, hover);
       }
       return Surface.acrylic(hover ? UITheme.BG_HOVER : UITheme.BG_ROW,

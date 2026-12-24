@@ -258,7 +258,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       this.changesLayout.gap(4);
       ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(100), this.changesLayout);
       scroll.surface(Surface.flat(UITheme.BG_INSET));
-      scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+      scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.SCROLLBAR_THUMB)));
       scroll.padding(Insets.of(5, 5, 5, 5));
       panel.child(scroll);
       return panel;
@@ -299,7 +299,7 @@ public class RuleStackScreen extends BaseOwoScreen<FlowLayout> {
       prefabSection.child(this.prefabDynamic);
       this.timelineLayout = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
       this.timelineScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fixed(this.timelineHeight()), this.timelineLayout);
-      this.timelineScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+      this.timelineScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.SCROLLBAR_THUMB)));
       panel.child(this.timelineScroll);
       String hint = this.truncated(Component.translatable("gui.rulestack.message_hint").getString(), this.sideBudget() - 16);
       this.pushMessageBox = UIComponents.textBox(Sizing.fill(100));

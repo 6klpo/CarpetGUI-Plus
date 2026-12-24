@@ -58,7 +58,7 @@ public class SliderComponent extends BaseUIComponent {
    public void carpetGUI$draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
       int centerY = this.y + this.height / 2;
       int handleX = this.x + this.handleOffset();
-      graphics.fill(this.x, centerY - 1, this.x + this.width, centerY + 1, UITheme.BORDER_SUBTLE);
+      graphics.fill(this.x, centerY - 1, this.x + this.width, centerY + 1, UITheme.SLIDER_TRACK);
       graphics.fill(this.x, centerY - 1, handleX, centerY + 1, UITheme.ACCENT);
       int handleColor = this.hovered || this.dragging ? UITheme.ACCENT : UITheme.TEXT_PRIMARY;
       graphics.fill(handleX, this.y, handleX + HANDLE_WIDTH, this.y + this.height, handleColor);

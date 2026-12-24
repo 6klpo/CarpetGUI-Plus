@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -77,9 +78,12 @@ import org.jetbrains.annotations.NotNull;
  * (inventory + actions) on the right.
  *
  * Layout is responsive to the window width (see the ScreenUtils
- * breakpoints): two columns normally, a narrower list when compact, and a
- * single column with a chip picker on top when narrow, so large GUI
- * scales and small windows never squeeze or overlap the panels.
+ * breakpoints): wide windows get three unmistakable columns — 单个假人
+ * (own header, summon input, own scroll), 批量小组 (own header, batch
+ * summon button, own scroll) and the detail/inventory panel — never one
+ * stacked list. Narrow windows switch the two lists with 单个|批量 tabs
+ * above a chip picker, with the selected bot and inventories below, so
+ * large GUI scales and small windows never squeeze or overlap panels.
  */
 @Environment(EnvType.CLIENT)
 public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
@@ -118,13 +122,25 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private FakePlayerInventoryPayload inventory = null;
     private String selectedName = null;
     private FlowLayout contentContainer;
-    private FlowLayout listContent;
+    /** The two lists are separate columns (wide) / tabs (narrow), each
+     *  with its own content and scroll area — never one stacked list.
+     *  In narrow mode only the active tab's pair is non-null. */
+    private FlowLayout singleContent;
+    private FlowLayout batchContent;
     private FlowLayout selectedContent;
     private FlowLayout inventoryContent;
-    private ScrollContainer<FlowLayout> listScroll;
+    private ScrollContainer<FlowLayout> singleScroll;
+    private ScrollContainer<FlowLayout> batchScroll;
     private ScrollContainer<FlowLayout> inventoryScroll;
     private LabelComponent noticeLabel;
+    private LabelComponent singleTitleLabel;
+    private LabelComponent batchTitleLabel;
+    private LabelComponent batchLimitsLabel;
     private TextBoxComponent nameBox;
+    /** Summon input text, kept across tab switches / panel rebuilds. */
+    private String nameDraft = "";
+    /** Narrow mode: false = 单个 tab, true = 批量 tab. */
+    private boolean batchTabSelected = false;
     /** Last count used in the batch-summon popup, offered again next time. */
     private int lastBatchCount = 5;
     private OverlayContainer<FlowLayout> batchOverlay;
@@ -137,9 +153,18 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private boolean narrowLayout = false;
     private boolean cursorCallbackRegistered = false;
     private String builtLayoutKey = null;
-    private int spawnControlsHeight = 16;
-    private double pendingListScroll = -1;
+    /** Notice bar pinned above the columns/tabs (fixed height: no jump). */
+    private static final int NOTICE_BAR_HEIGHT = 16;
+    /** Header controls under each column title: 18 + 4 + 16 + 4 + 16. */
+    private static final int COLUMN_CONTROLS_HEIGHT = 58;
+    private double pendingSingleScroll = -1;
+    private double pendingBatchScroll = -1;
     private double pendingInventoryScroll = -1;
+    /** Last scroll progress per list, so the hidden narrow tab keeps its
+     *  place while the other tab is shown. */
+    private double savedSingleScroll = 0;
+    private double savedBatchScroll = 0;
+    private double savedInventoryScroll = 0;
     /** Ticks at which a post-action sync burst is due (see scheduleRefresh). */
     private final java.util.TreeSet<Integer> pendingRefreshDue = new java.util.TreeSet<>();
     private int tickCounter = 0;
@@ -224,9 +249,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         super.tick();
         // Scroll positions captured before a responsive panel rebuild are
         // restored once the new containers have been laid out.
-        if (this.pendingListScroll >= 0 && this.listScroll != null) {
-            this.listScroll.scrollTo(this.pendingListScroll);
-            this.pendingListScroll = -1;
+        if (this.pendingSingleScroll >= 0 && this.singleScroll != null) {
+            this.singleScroll.scrollTo(this.pendingSingleScroll);
+            this.pendingSingleScroll = -1;
+        }
+        if (this.pendingBatchScroll >= 0 && this.batchScroll != null) {
+            this.batchScroll.scrollTo(this.pendingBatchScroll);
+            this.pendingBatchScroll = -1;
         }
         if (this.pendingInventoryScroll >= 0 && this.inventoryScroll != null) {
             this.inventoryScroll.scrollTo(this.pendingInventoryScroll);
@@ -295,14 +324,18 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     // ------------------------------------------------------------ responsive
     //
-    // Breakpoints come from ScreenUtils: narrow (window < 560) is a single
-    // column — spawn controls, a wrapped chip strip for picking a bot, the
-    // selected bot's full row, then the inventories in their own vertical
-    // scroll. Compact (< 760) keeps two columns with a 150px list; regular
-    // windows get a 170-260px list. Every fixed width below is derived from
-    // these helpers at panel-build time, and applyResponsiveLayout rebuilds
-    // the panels whenever the derived layout changes (resize, GUI scale,
-    // settings window-mode), preserving input text, notice and scroll.
+    // Breakpoints come from ScreenUtils. Narrow (window < 560): one column
+    // with 单个|批量 tabs switching the two lists (chips), the selected
+    // bot's full row and the inventories below. Wide (>= 560): three
+    // separate columns side by side — 单个假人 | 批量小组 | detail — each
+    // list with its own header, controls and scroll area; the two lists
+    // are never stacked in one scroll. Column widths are derived here at
+    // panel-build time (detail keeps >= ~238px so the 9-wide inventory
+    // grid stays at 18px slots; list columns share the rest equally,
+    // capped so very wide windows give the slack to the detail panel),
+    // and applyResponsiveLayout rebuilds the panels whenever the derived
+    // layout changes (resize, GUI scale, settings window-mode),
+    // preserving input text, notice, tab and every scroll position.
 
     private int windowWidth() {
         return Math.max(160, ScreenUtils.windowWidth(ScreenUtils.virtualWidth(this.width)));
@@ -313,27 +346,36 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         return Math.max(120, ScreenUtils.contentHeight(ScreenUtils.virtualHeight(this.height)));
     }
 
+    /** Height below the pinned notice bar (columns / narrow panel). */
+    private int columnsHeight() {
+        return Math.max(80, contentHeight() - NOTICE_BAR_HEIGHT - 4);
+    }
+
     private boolean computeNarrow() {
         return ScreenUtils.isNarrow(ScreenUtils.virtualWidth(this.width)) || ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)) <= 0;
     }
 
-    private int leftWidth() {
-        return computeNarrow() ? 0 : Math.max(120, ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width)));
+    /** Width of each list column (单个 and 批量小组 are equal). */
+    private int listColumnWidth() {
+        if (computeNarrow()) {
+            return 0;
+        }
+        // Reserve ~250px for detail + two 6px column gaps, split the
+        // rest: 560 -> 149/149/250, 760 -> 249/249/250, 980 -> 255/255/458.
+        return Math.max(140, Math.min(255, (windowWidth() - 262) / 2));
     }
 
-    private int rightWidth() {
+    /** Width of the detail (inventory/actions) panel. */
+    private int detailWidth() {
         if (computeNarrow()) {
             return windowWidth();
         }
-        // Never let the two fixed columns exceed the window, whatever
-        // contentWidth reports.
-        return Math.max(160, Math.min(ScreenUtils.contentWidth(ScreenUtils.virtualWidth(this.width)),
-                windowWidth() - leftWidth()));
+        return Math.max(160, windowWidth() - 2 * listColumnWidth() - 12);
     }
 
     /** Usable width inside the inventory panel (padding + scrollbar reserved). */
     private int availWidth() {
-        return Math.max(90, rightWidth() - (computeNarrow() ? 28 : 24));
+        return Math.max(90, detailWidth() - (computeNarrow() ? 28 : 24));
     }
 
     private int slotGap() {
@@ -353,35 +395,100 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     private String layoutKey() {
         return windowWidth() + "x" + ScreenUtils.windowHeight(ScreenUtils.virtualHeight(this.height))
-                + ":" + computeNarrow() + ":" + ScreenUtils.isCompact(ScreenUtils.virtualWidth(this.width))
-                + ":" + ScreenUtils.leftPanelWidth(ScreenUtils.virtualWidth(this.width))
-                + ":" + ScreenUtils.contentWidth(ScreenUtils.virtualWidth(this.width))
+                + ":" + computeNarrow()
+                + ":" + listColumnWidth() + ":" + detailWidth()
                 + ":" + slotSize();
     }
 
     private void applyPanels() {
         this.narrowLayout = computeNarrow();
         this.builtLayoutKey = layoutKey();
+        // Drop stale references: in narrow mode only the active tab's
+        // list exists, and the summon input only on the 单个 tab.
+        this.nameBox = null;
+        this.singleContent = null;
+        this.batchContent = null;
+        this.singleScroll = null;
+        this.batchScroll = null;
+        this.singleTitleLabel = null;
+        this.batchTitleLabel = null;
+        this.batchLimitsLabel = null;
+        this.selectedContent = null;
         this.contentContainer.clearChildren();
+        FlowLayout wrapper = UIContainers.verticalFlow(
+                Sizing.fill(100), Sizing.fixed(contentHeight()));
+        wrapper.gap(4);
+        wrapper.child(buildNoticeBar());
         if (this.narrowLayout) {
-            this.contentContainer.child(buildNarrowPanel());
+            wrapper.child(buildNarrowPanel());
         } else {
-            this.contentContainer.child(buildLeftPanel());
-            this.contentContainer.child(buildRightPanel());
+            FlowLayout columns = UIContainers.horizontalFlow(
+                    Sizing.fill(100), Sizing.fixed(columnsHeight()));
+            columns.gap(6);
+            columns.child(buildListColumn(false));
+            columns.child(buildListColumn(true));
+            columns.child(buildRightPanel());
+            wrapper.child(columns);
         }
+        this.contentContainer.child(wrapper);
+        rebuildList();
+        rebuildInventory();
+    }
+
+    /** Pinned notice line above the columns/tabs; truncates, full on hover. */
+    private FlowLayout buildNoticeBar() {
+        FlowLayout bar = UIContainers.horizontalFlow(
+                Sizing.fill(100), Sizing.fixed(NOTICE_BAR_HEIGHT));
+        bar.padding(Insets.of(0, 0, 6, 6));
+        bar.verticalAlignment(VerticalAlignment.CENTER);
+        this.noticeLabel = UIComponents.label(Component.empty());
+        this.noticeLabel.color(Color.ofArgb(UITheme.WARN_AMBER));
+        this.noticeLabel.truncate(true);
+        this.noticeLabel.maxWidth(Math.max(40, windowWidth() - 12));
+        this.noticeLabel.carpetGUI$horizontalSizing(Sizing.fill(100));
+        bar.child(this.noticeLabel);
+        return bar;
     }
 
     private void applyResponsiveLayout() {
         if (this.contentContainer == null || layoutKey().equals(this.builtLayoutKey)) {
             return;
         }
-        String nameText = this.nameBox == null ? "" : this.nameBox.getValue();
+        rebuildPanelsPreservingState();
+    }
+
+    /** Narrow-mode tab switch: swap lists, keep input/notice/scrolls. */
+    private void switchNarrowTab(boolean batch) {
+        if (this.batchTabSelected == batch) {
+            return;
+        }
+        this.batchTabSelected = batch;
+        rebuildPanelsPreservingState();
+    }
+
+    /**
+     * Rebuild the panels in place (resize or narrow tab switch) without
+     * losing the summon input, the notice, focus, the batch popup or any
+     * scroll position — including the hidden narrow tab's, which is kept
+     * in the saved* fields while its scroll container does not exist.
+     */
+    private void rebuildPanelsPreservingState() {
+        if (this.nameBox != null) {
+            this.nameDraft = this.nameBox.getValue();
+        }
         Component notice = this.noticeLabel == null ? null : this.noticeLabel.text();
         boolean nameFocused = this.uiAdapter != null && this.nameBox != null
                 && this.uiAdapter.rootComponent.carpetGUI$focusHandler() != null
                 && this.uiAdapter.rootComponent.carpetGUI$focusHandler().focused() == this.nameBox;
-        double listProgress = scrollProgress(this.listScroll);
-        double inventoryProgress = scrollProgress(this.inventoryScroll);
+        if (this.singleScroll != null) {
+            this.savedSingleScroll = scrollProgress(this.singleScroll);
+        }
+        if (this.batchScroll != null) {
+            this.savedBatchScroll = scrollProgress(this.batchScroll);
+        }
+        if (this.inventoryScroll != null) {
+            this.savedInventoryScroll = scrollProgress(this.inventoryScroll);
+        }
         // The batch popup is sized from the window; close it for the panel
         // rebuild and reopen it at the new width with the typed count kept.
         boolean batchPopupOpen = this.batchOverlay != null
@@ -395,11 +502,14 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         // otherwise finish against stale components.
         cancelDrag();
         applyPanels();
-        if (!nameText.isEmpty() && this.nameBox != null) {
-            this.nameBox.setValue(nameText);
+        if (this.nameBox != null && !this.nameDraft.isEmpty()) {
+            this.nameBox.setValue(this.nameDraft);
         }
         if (notice != null && this.noticeLabel != null) {
             this.noticeLabel.text(notice);
+            if (!notice.getString().isEmpty()) {
+                this.noticeLabel.tooltip(notice);
+            }
         }
         if (nameFocused && this.uiAdapter != null && this.nameBox != null) {
             FocusHandler focusHandler = this.uiAdapter.rootComponent.carpetGUI$focusHandler();
@@ -407,8 +517,9 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 focusHandler.focus(this.nameBox, UIComponent.FocusSource.MOUSE_CLICK);
             }
         }
-        this.pendingListScroll = listProgress;
-        this.pendingInventoryScroll = inventoryProgress;
+        this.pendingSingleScroll = this.savedSingleScroll;
+        this.pendingBatchScroll = this.savedBatchScroll;
+        this.pendingInventoryScroll = this.savedInventoryScroll;
         if (batchPopupOpen) {
             openBatchPopup(batchCountText);
         }
@@ -472,11 +583,16 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     /** Fixed-width pill button; label truncates to fit, full text on hover. */
     private FlowLayout fixedBtn(Component full, int width, int height, int color, Runnable action) {
+        return fixedBtn(full, width, height, color, false, action);
+    }
+
+    private FlowLayout fixedBtn(Component full, int width, int height, int color,
+                                boolean highlighted, Runnable action) {
         String plain = full.getString();
         String shown = truncate(plain, width - 10);
         FlowLayout button = ScreenUtils.btn(colored(shown, color),
                 Sizing.fixed(width), Sizing.fixed(height), action);
-        pillSurface(button, height, false);
+        pillSurface(button, height, highlighted);
         if (!shown.equals(plain)) {
             button.carpetGUI$tooltip(full);
         }
@@ -531,128 +647,223 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
     *///?}
 
-    // ------------------------------------------------------------------ left
+    // ------------------------------------------------------- list columns
+    //
+    // Wide mode: 单个假人 and 批量小组 are two physically separate columns,
+    // each with its own title (accent vs gold border/title so they cannot
+    // be mistaken for one list), its own header controls and its own
+    // scroll area. Narrow mode shows the same two lists one at a time
+    // behind 单个|批量 tabs. Header controls are always stacked full-width
+    // rows with computed button widths, so nothing can overlap or clip
+    // (beta.5 screenshot: input + spawn + refresh squeezed onto one row).
+
+    /** Column title row (fixed 16px); text/counts set by updateColumnHeaders. */
+    private FlowLayout buildColumnTitle(boolean batch, int inner) {
+        FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+        row.verticalAlignment(VerticalAlignment.CENTER);
+        LabelComponent label = UIComponents.label(Component.translatable(
+                batch ? "gui.bots.group_batch" : "gui.bots.group_single"));
+        label.color(Color.ofArgb(batch ? UITheme.MODIFIED_GOLD : UITheme.ACCENT));
+        label.truncate(true);
+        label.maxWidth(Math.max(40, inner));
+        label.carpetGUI$horizontalSizing(Sizing.fill(100));
+        if (batch) {
+            this.batchTitleLabel = label;
+        } else {
+            this.singleTitleLabel = label;
+        }
+        row.child(label);
+        return row;
+    }
+
+    /** Two equal buttons filling the row exactly (second takes the remainder). */
+    private FlowLayout buttonPair(int inner, Component leftLabel, int leftColor,
+                                  Runnable leftAction, Component rightLabel,
+                                  int rightColor, Runnable rightAction) {
+        int leftW = Math.max(30, (inner - 4) / 2);
+        int rightW = Math.max(30, inner - 4 - leftW);
+        FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+        row.gap(4);
+        row.verticalAlignment(VerticalAlignment.CENTER);
+        row.child(fixedBtn(leftLabel, leftW, 16, leftColor, leftAction));
+        row.child(fixedBtn(rightLabel, rightW, 16, rightColor, rightAction));
+        return row;
+    }
 
     /**
-     * Header controls, always stacked so nothing can overlap or truncate
-     * (beta.5 screenshot: input + spawn + refresh squeezed onto one row):
-     * the name input takes a full-width row of its own, then spawn /
-     * batch summon / refresh share the row(s) below — one row of three
-     * when the column is wide enough for the longest label, otherwise
-     * two rows. Same in narrow mode, where panelInner is the full window
-     * width. The all-online/all-offline actions live on each group
-     * section header instead, scoped to that group.
+     * 单个假人 header controls: name input on its own full-width row, then
+     * 召唤|刷新, then this list's scoped 全部上线|全部下线. Same height as
+     * the batch controls so both scroll areas start aligned.
      */
-    private FlowLayout buildSpawnControls(int panelInner) {
+    private FlowLayout buildSingleControls(int panelInner) {
         int inner = Math.max(60, panelInner);
-        // Three across needs ~52px per pill for "批量召唤"/"Batch summon".
-        boolean threeAcross = inner >= 156;
-        int buttonRows = threeAcross ? 1 : 2;
-        // Input row 18 + gap 4 + button rows of 16 with 4px gaps.
-        this.spawnControlsHeight = 18 + 4 + buttonRows * 16 + (buttonRows - 1) * 4;
-
         this.nameBox = UIComponents.textBox(Sizing.fixed(inner));
         // Long enough for a batch spec (bot*5 / bot1,bot2,...), not just one name.
         this.nameBox.setMaxLength(128);
         this.nameBox.setSuggestion(Component.translatable("gui.bots.name_hint").getString());
         this.nameBox.carpetGUI$focusGained().subscribe((FocusGained) (s) -> this.nameBox.setSuggestion(""));
+        if (!this.nameDraft.isEmpty()) {
+            this.nameBox.setValue(this.nameDraft);
+        }
 
-        FlowLayout box = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+        FlowLayout box = UIContainers.verticalFlow(
+                Sizing.fill(100), Sizing.fixed(COLUMN_CONTROLS_HEIGHT));
         box.gap(4);
         FlowLayout inputRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
         inputRow.verticalAlignment(VerticalAlignment.CENTER);
         inputRow.child(this.nameBox);
         box.child(inputRow);
-
         // Refresh is a manual sync burst, not just the throttled poll.
-        List<FlowLayout> buttons = new ArrayList<>();
-        int perRow = threeAcross ? 3 : 2;
-        int buttonW = Math.max(30, (inner - (perRow - 1) * 4) / perRow);
-        buttons.add(fixedBtn(Component.translatable("gui.bots.spawn_new"),
-                buttonW, 16, UITheme.TEXT_PRIMARY, this::spawnFromInput));
-        buttons.add(fixedBtn(Component.translatable("gui.bots.batch_summon"),
-                buttonW, 16, UITheme.TEXT_PRIMARY,
-                () -> openBatchPopup(String.valueOf(this.lastBatchCount))));
-        buttons.add(fixedBtn(Component.translatable("gui.bots.refresh"),
-                buttonW, 16, UITheme.TEXT_PRIMARY, this::scheduleRefresh));
-        for (int i = 0; i < buttons.size(); i += perRow) {
-            FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
-            row.gap(4);
-            row.verticalAlignment(VerticalAlignment.CENTER);
-            for (int j = i; j < Math.min(i + perRow, buttons.size()); j++) {
-                row.child(buttons.get(j));
-            }
-            box.child(row);
-        }
+        box.child(buttonPair(inner,
+                Component.translatable("gui.bots.spawn_new"), UITheme.TEXT_PRIMARY,
+                this::spawnFromInput,
+                Component.translatable("gui.bots.refresh"), UITheme.TEXT_PRIMARY,
+                this::scheduleRefresh));
+        box.child(buttonPair(inner,
+                Component.translatable("gui.bots.spawn_all"), UITheme.TEXT_PRIMARY,
+                () -> spawnAllGroup(""),
+                Component.translatable("gui.bots.kill_all"), UITheme.DANGER,
+                () -> killAllGroup("")));
         return box;
     }
 
-    private LabelComponent buildNoticeLabel() {
-        this.noticeLabel = wrappingLabel(Component.empty(), UITheme.WARN_AMBER);
-        return this.noticeLabel;
+    /**
+     * 批量小组 header controls: full-width 批量召唤 button, the group
+     * count/limits line, then 刷新 — mirroring the single column's height.
+     * Per-group all-online/all-offline/remark/delete stay on each 小组
+     * header inside the scroll, scoped to that group.
+     */
+    private FlowLayout buildBatchControls(int panelInner) {
+        int inner = Math.max(60, panelInner);
+        FlowLayout box = UIContainers.verticalFlow(
+                Sizing.fill(100), Sizing.fixed(COLUMN_CONTROLS_HEIGHT));
+        box.gap(4);
+        FlowLayout summonRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+        summonRow.verticalAlignment(VerticalAlignment.CENTER);
+        summonRow.child(fixedBtn(Component.translatable("gui.bots.batch_summon"),
+                inner, 18, UITheme.MODIFIED_GOLD,
+                () -> openBatchPopup(String.valueOf(this.lastBatchCount))));
+        box.child(summonRow);
+        FlowLayout limitsRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+        limitsRow.verticalAlignment(VerticalAlignment.CENTER);
+        this.batchLimitsLabel = UIComponents.label(Component.empty());
+        this.batchLimitsLabel.color(Color.ofArgb(UITheme.TEXT_SECONDARY));
+        this.batchLimitsLabel.truncate(true);
+        this.batchLimitsLabel.maxWidth(inner);
+        this.batchLimitsLabel.carpetGUI$horizontalSizing(Sizing.fill(100));
+        limitsRow.child(this.batchLimitsLabel);
+        box.child(limitsRow);
+        FlowLayout refreshRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+        refreshRow.verticalAlignment(VerticalAlignment.CENTER);
+        refreshRow.child(fixedBtn(Component.translatable("gui.bots.refresh"),
+                inner, 16, UITheme.TEXT_PRIMARY, this::scheduleRefresh));
+        box.child(refreshRow);
+        return box;
     }
 
-    private FlowLayout buildLeftPanel() {
-        int panelW = leftWidth();
-        FlowLayout panel = UIContainers.verticalFlow(Sizing.fixed(panelW), Sizing.fill(99));
+    private FlowLayout newListContent() {
+        FlowLayout content = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
+        content.gap(4);
+        content.padding(Insets.of(4));
+        return content;
+    }
+
+    private ScrollContainer<FlowLayout> newListScroll(FlowLayout content, int scrollH) {
+        ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(
+                Sizing.fill(100), Sizing.fixed(Math.max(40, scrollH)), content);
+        scroll.surface(Surface.flat(UITheme.BG_INSET));
+        scroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.SCROLLBAR_THUMB)));
+        return scroll;
+    }
+
+    /** One wide-mode list column: title + own controls + own scroll. */
+    private FlowLayout buildListColumn(boolean batch) {
+        int panelW = listColumnWidth();
+        int inner = panelW - 12;
+        FlowLayout panel = UIContainers.verticalFlow(
+                Sizing.fixed(panelW), Sizing.fixed(columnsHeight()));
+        // Distinct border per column: accent for 单个, gold for 批量小组.
+        panel.surface(Surface.acrylic(UITheme.BG_PANEL,
+                batch ? 0x66FFC24B : 0x664CC2FF,
+                UITheme.BORDER_HIGHLIGHT, 4, false));
         panel.padding(Insets.of(6));
         panel.gap(6);
-        panel.child(buildSpawnControls(panelW - 12));
-        panel.child(buildNoticeLabel());
-
-        this.listContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-        this.listContent.gap(4);
-        this.listContent.padding(Insets.of(4));
-        int scrollH = Math.max(40, contentHeight() - this.spawnControlsHeight - 42);
-        this.listScroll = UIContainers.<FlowLayout>verticalScroll(
-                Sizing.fill(100), Sizing.fixed(scrollH), this.listContent);
-        this.listScroll.surface(Surface.flat(UITheme.BG_INSET));
-        this.listScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
-        panel.child(this.listScroll);
-        rebuildList();
+        panel.child(buildColumnTitle(batch, inner));
+        panel.child(batch ? buildBatchControls(inner) : buildSingleControls(inner));
+        FlowLayout content = newListContent();
+        // padding 12 + title 16 + gap 6 + controls + gap 6 + scroll.
+        int scrollH = columnsHeight() - 12 - 16 - 6 - COLUMN_CONTROLS_HEIGHT - 6;
+        ScrollContainer<FlowLayout> scroll = newListScroll(content, scrollH);
+        if (batch) {
+            this.batchContent = content;
+            this.batchScroll = scroll;
+        } else {
+            this.singleContent = content;
+            this.singleScroll = scroll;
+        }
+        panel.child(scroll);
         return panel;
     }
 
     /**
-     * Narrow single column: spawn controls and a wrapped chip strip for
-     * picking a bot stay pinned at the top, the selected bot's full row
-     * (state, position, spawn/kill/delete) sits under it, and
-     * the inventories scroll below. No function is dropped versus the
-     * two-column layout.
+     * Narrow single column: 单个|批量 tabs switch which list (chips) is
+     * shown — only one list at a time, never stacked — with that list's
+     * own header controls under the tabs, the selected bot's full row
+     * (state, position, spawn/kill/delete) under the chips, and the
+     * inventories scrolling below. No function is dropped versus wide.
      */
     private FlowLayout buildNarrowPanel() {
         int inner = windowWidth() - 12;
-        FlowLayout panel = UIContainers.verticalFlow(Sizing.fill(100), Sizing.fill(99));
+        FlowLayout panel = UIContainers.verticalFlow(
+                Sizing.fill(100), Sizing.fixed(columnsHeight()));
+        panel.surface(UITheme.panel());
         panel.padding(Insets.of(6));
         panel.gap(6);
-        panel.child(buildSpawnControls(inner));
-        panel.child(buildNoticeLabel());
 
-        this.listContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
-        this.listContent.gap(4);
-        this.listContent.padding(Insets.of(4));
-        int chipsH = contentHeight() < 260 ? 40 : 56;
-        this.listScroll = UIContainers.<FlowLayout>verticalScroll(
-                Sizing.fill(100), Sizing.fixed(chipsH), this.listContent);
-        this.listScroll.surface(Surface.flat(UITheme.BG_INSET));
-        this.listScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
-        panel.child(this.listScroll);
+        int tabLeftW = Math.max(40, (inner - 4) / 2);
+        int tabRightW = Math.max(40, inner - 4 - tabLeftW);
+        FlowLayout tabs = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+        tabs.gap(4);
+        tabs.verticalAlignment(VerticalAlignment.CENTER);
+        tabs.child(fixedBtn(Component.translatable("gui.bots.group_single"),
+                tabLeftW, 18, UITheme.ACCENT, !this.batchTabSelected,
+                () -> switchNarrowTab(false)));
+        tabs.child(fixedBtn(Component.translatable("gui.bots.group_batch"),
+                tabRightW, 18, UITheme.MODIFIED_GOLD, this.batchTabSelected,
+                () -> switchNarrowTab(true)));
+        panel.child(tabs);
+        panel.child(this.batchTabSelected
+                ? buildBatchControls(inner) : buildSingleControls(inner));
+
+        FlowLayout content = newListContent();
+        // Reserve room for tabs + controls + selected row + a usable
+        // inventory scroll; chips take what is left (capped).
+        int fixedH = 12 + 18 + 6 + COLUMN_CONTROLS_HEIGHT + 6
+                + 6 + selectedRowHeightEstimate() + 6;
+        int chipsH = Math.max(24, Math.min(columnsHeight() < 300 ? 56 : 88,
+                columnsHeight() - fixedH - 48));
+        ScrollContainer<FlowLayout> scroll = newListScroll(content, chipsH);
+        if (this.batchTabSelected) {
+            this.batchContent = content;
+            this.batchScroll = scroll;
+        } else {
+            this.singleContent = content;
+            this.singleScroll = scroll;
+        }
+        panel.child(scroll);
 
         this.selectedContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
         panel.child(this.selectedContent);
 
         this.inventoryContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
         this.inventoryContent.gap(4);
-        int inventoryH = Math.max(48, contentHeight() - this.spawnControlsHeight
-                - chipsH - selectedRowHeightEstimate() - 48);
+        int inventoryH = Math.max(32, columnsHeight() - fixedH - chipsH);
         this.inventoryScroll = UIContainers.<FlowLayout>verticalScroll(
                 Sizing.fill(100), Sizing.fixed(inventoryH), this.inventoryContent);
         this.inventoryScroll.surface(Surface.flat(UITheme.BG_INSET));
         this.inventoryScroll.padding(Insets.of(4));
-        this.inventoryScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+        this.inventoryScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.SCROLLBAR_THUMB)));
         panel.child(this.inventoryScroll);
-        rebuildList();
-        rebuildInventory();
         return panel;
     }
 
@@ -678,6 +889,9 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     private List<FakePlayersSyncPayload.BotInfo> shownBots() {
+        // Optimistic (not-yet-synced) rows merge with the server list;
+        // display order is decided by groupBots' natural sort, never by
+        // this merge order, online state or join/creation order.
         List<FakePlayersSyncPayload.BotInfo> shown = new ArrayList<>();
         for (FakePlayersSyncPayload.BotInfo bot : this.optimisticBots.values()) {
             if (this.bots.stream().noneMatch(b -> b.name().equals(bot.name()))) {
@@ -695,53 +909,108 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                         .anyMatch(bot -> "pending".equals(bot.groupId()))) {
             out.add(this.pendingGroup);
         }
+        // Creation order (pending group last), name as stable tie-break:
+        // sync/poll order must never reshuffle the 小组 list.
+        out.sort(Comparator
+                .comparingInt((FakePlayersSyncPayload.GroupInfo g) ->
+                        "pending".equals(g.id()) ? 1 : 0)
+                .thenComparingLong(FakePlayersSyncPayload.GroupInfo::created)
+                .thenComparing(FakePlayersSyncPayload.GroupInfo::name,
+                        FakePlayerScreen::naturalCompare));
         return out;
     }
 
-    private void rebuildList() {
-        if (this.listContent == null) {
-            return;
+    /** Column/tab header counts, refreshed on every list rebuild/poll. */
+    private void updateColumnHeaders(List<FakePlayersSyncPayload.BotInfo> shown) {
+        List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, "");
+        if (this.singleTitleLabel != null) {
+            long online = single.stream()
+                    .filter(FakePlayersSyncPayload.BotInfo::online).count();
+            this.singleTitleLabel.text(Component.literal(
+                    Component.translatable("gui.bots.group_single").getString()
+                            + " " + online + "/" + single.size()));
         }
+        if (this.batchTitleLabel != null || this.batchLimitsLabel != null) {
+            long total = shown.stream()
+                    .filter(bot -> bot.groupId() != null && !bot.groupId().isEmpty())
+                    .count();
+            long online = shown.stream()
+                    .filter(bot -> bot.groupId() != null && !bot.groupId().isEmpty()
+                            && bot.online())
+                    .count();
+            if (this.batchTitleLabel != null) {
+                this.batchTitleLabel.text(Component.literal(
+                        Component.translatable("gui.bots.group_batch").getString()
+                                + " " + online + "/" + total));
+            }
+            if (this.batchLimitsLabel != null) {
+                Component limits = Component.translatable(
+                        "gui.bots.batch_groups_count", displayGroups().size());
+                this.batchLimitsLabel.text(limits);
+                this.batchLimitsLabel.tooltip(limits);
+            }
+        }
+    }
+
+    private void rebuildList() {
         List<FakePlayersSyncPayload.BotInfo> shown = shownBots();
+        updateColumnHeaders(shown);
         if (this.narrowLayout) {
             rebuildChips(shown);
             rebuildSelected(shown);
             return;
         }
-        this.listContent.clearChildren();
-        if (shown.isEmpty() && displayGroups().isEmpty()) {
-            this.listContent.child(wrappingLabel(
-                    Component.translatable("gui.bots.empty"), UITheme.TEXT_SECONDARY));
-            return;
+        int rowW = Math.max(80, listColumnWidth() - 28);
+        // Left column: single/manual bots only, in their own scroll.
+        if (this.singleContent != null) {
+            this.singleContent.clearChildren();
+            List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, "");
+            if (single.isEmpty()) {
+                this.singleContent.child(wrappingLabel(
+                        Component.translatable("gui.bots.group_single_empty"),
+                        UITheme.TEXT_MUTED));
+            }
+            for (FakePlayersSyncPayload.BotInfo bot : single) {
+                this.singleContent.child(buildBotRow(bot, rowW));
+            }
         }
-        int rowW = Math.max(80, leftWidth() - 28);
-        // Single/manual bots first, then each batch 小组 (max 20 bots)
-        // under its own collapsible header with scoped actions.
-        List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, "");
-        this.listContent.child(buildGroupHeader(single, rowW, null));
-        if (single.isEmpty()) {
-            this.listContent.child(wrappingLabel(
-                    Component.translatable("gui.bots.group_single_empty"), UITheme.TEXT_MUTED));
-        }
-        for (FakePlayersSyncPayload.BotInfo bot : single) {
-            this.listContent.child(buildBotRow(bot, rowW));
-        }
-        for (FakePlayersSyncPayload.GroupInfo group : displayGroups()) {
-            List<FakePlayersSyncPayload.BotInfo> members = groupBots(shown, group.id());
-            this.listContent.child(buildGroupHeader(members, rowW, group));
-            if (!this.collapsedGroups.contains(group.id())) {
-                if (members.isEmpty()) {
-                    this.listContent.child(wrappingLabel(
-                            Component.translatable("gui.bots.group_batch_empty"), UITheme.TEXT_MUTED));
-                }
-                for (FakePlayersSyncPayload.BotInfo bot : members) {
-                    this.listContent.child(buildBotRow(bot, rowW));
+        // Middle column: batch 小组 only (max 20 bots each), each under
+        // its own collapsible header with scoped actions, own scroll.
+        if (this.batchContent != null) {
+            this.batchContent.clearChildren();
+            List<FakePlayersSyncPayload.GroupInfo> groups = displayGroups();
+            if (groups.isEmpty()) {
+                this.batchContent.child(wrappingLabel(
+                        Component.translatable("gui.bots.group_batch_empty"),
+                        UITheme.TEXT_MUTED));
+            }
+            for (FakePlayersSyncPayload.GroupInfo group : groups) {
+                List<FakePlayersSyncPayload.BotInfo> members = groupBots(shown, group.id());
+                this.batchContent.child(buildGroupHeader(members, rowW, group));
+                if (!this.collapsedGroups.contains(group.id())) {
+                    if (members.isEmpty()) {
+                        this.batchContent.child(wrappingLabel(
+                                Component.translatable("gui.bots.group_batch_empty"),
+                                UITheme.TEXT_MUTED));
+                    }
+                    for (FakePlayersSyncPayload.BotInfo bot : members) {
+                        this.batchContent.child(buildBotRow(bot, rowW));
+                    }
                 }
             }
         }
     }
 
-    /** Bots of one group ("" = single/manual), server order kept. */
+    /**
+     * Bots of one group ("" = single/manual) in natural numeric order
+     * (bot2 before bot10), sorted at display time. This is the fix for
+     * the messy order after 3 single + 20 batch: the server already
+     * natural-sorts its sync, but optimistic rows were prepended in
+     * insertion order and staggered joins (250ms apart) confirmed one
+     * by one, so rows jumped around until every spawn landed. Sorting
+     * here makes the order identical regardless of online state,
+     * creation/join order or which rows are still optimistic.
+     */
     private static List<FakePlayersSyncPayload.BotInfo> groupBots(
             List<FakePlayersSyncPayload.BotInfo> shown, String groupId) {
         List<FakePlayersSyncPayload.BotInfo> group = new ArrayList<>();
@@ -750,7 +1019,45 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 group.add(bot);
             }
         }
+        group.sort(Comparator.comparing(FakePlayersSyncPayload.BotInfo::name,
+                FakePlayerScreen::naturalCompare));
         return group;
+    }
+
+    /** Natural order: digit runs compare numerically, rest case-insensitive;
+     *  exact-name tie-break (bot01 vs bot1) keeps it fully deterministic.
+     *  Mirrors FakePlayerManager.naturalCompare on the server. */
+    static int naturalCompare(String a, String b) {
+        int i = 0;
+        int j = 0;
+        while (i < a.length() && j < b.length()) {
+            char ca = a.charAt(i);
+            char cb = b.charAt(j);
+            if (Character.isDigit(ca) && Character.isDigit(cb)) {
+                int startA = i;
+                int startB = j;
+                while (i < a.length() && Character.isDigit(a.charAt(i))) i++;
+                while (j < b.length() && Character.isDigit(b.charAt(j))) j++;
+                String numA = a.substring(startA, i).replaceFirst("^0+(?!$)", "");
+                String numB = b.substring(startB, j).replaceFirst("^0+(?!$)", "");
+                if (numA.length() != numB.length()) {
+                    return numA.length() - numB.length();
+                }
+                int cmp = numA.compareTo(numB);
+                if (cmp != 0) {
+                    return cmp;
+                }
+            } else {
+                int cmp = Character.compare(Character.toLowerCase(ca), Character.toLowerCase(cb));
+                if (cmp != 0) {
+                    return cmp;
+                }
+                i++;
+                j++;
+            }
+        }
+        int cmp = (a.length() - i) - (b.length() - j);
+        return cmp != 0 ? cmp : a.compareTo(b);
     }
 
     private static String displayName(FakePlayersSyncPayload.BotInfo bot) {
@@ -759,45 +1066,39 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     /**
-     * Section header: title (group name + remark + online/total) plus
-     * scoped pills — all-online/all-offline, and for a 小组 also remark
-     * edit and delete-group. Title click collapses a 小组. Buttons pack
-     * into rows so nothing squeezes or overlaps at any width.
+     * 小组 header inside the batch column/tab: title (group name + remark
+     * + online/total) plus scoped pills — all-online/all-offline, remark
+     * edit and delete-group. Title click collapses the 小组. Buttons pack
+     * into rows so nothing squeezes or overlaps at any width. (The single
+     * list's scoped actions are pinned in its column header instead.)
      */
     private FlowLayout buildGroupHeader(List<FakePlayersSyncPayload.BotInfo> group,
                                         int width,
                                         FakePlayersSyncPayload.GroupInfo info) {
         long online = group.stream().filter(FakePlayersSyncPayload.BotInfo::online).count();
-        String title;
-        if (info == null) {
-            title = Component.translatable("gui.bots.group_single").getString();
-        } else {
-            title = (this.collapsedGroups.contains(info.id()) ? "▸ " : "▾ ") + info.name()
-                    + (info.remark() == null || info.remark().isEmpty()
-                            ? "" : " (" + info.remark() + ")");
-        }
-        title += " " + online + "/" + group.size();
-        String gid = info == null ? "" : info.id();
+        String title = (this.collapsedGroups.contains(info.id()) ? "▸ " : "▾ ") + info.name()
+                + (info.remark() == null || info.remark().isEmpty()
+                        ? "" : " (" + info.remark() + ")")
+                + " " + online + "/" + group.size();
+        String gid = info.id();
 
         FlowLayout header = UIContainers.verticalFlow(Sizing.fixed(width), Sizing.content());
         header.gap(3);
         header.carpetGUI$margins(Insets.top(4));
         FlowLayout titleBox = UIContainers.horizontalFlow(Sizing.fixed(width), Sizing.fixed(16));
         titleBox.verticalAlignment(VerticalAlignment.CENTER);
-        titleBox.child(truncatedLabel(title, Math.max(24, width - 2), UITheme.TEXT_PRIMARY));
-        if (info != null) {
-            titleBox.carpetGUI$cursorStyle(CursorStyle.HAND);
-            titleBox.carpetGUI$mouseDown().subscribe((MouseDown) (event, doubled) -> {
-                if (event.button() != 0) {
-                    return false;
-                }
-                if (!this.collapsedGroups.remove(info.id())) {
-                    this.collapsedGroups.add(info.id());
-                }
-                rebuildList();
-                return true;
-            });
-        }
+        titleBox.child(truncatedLabel(title, Math.max(24, width - 2), UITheme.MODIFIED_GOLD));
+        titleBox.carpetGUI$cursorStyle(CursorStyle.HAND);
+        titleBox.carpetGUI$mouseDown().subscribe((MouseDown) (event, doubled) -> {
+            if (event.button() != 0) {
+                return false;
+            }
+            if (!this.collapsedGroups.remove(info.id())) {
+                this.collapsedGroups.add(info.id());
+            }
+            rebuildList();
+            return true;
+        });
         header.child(titleBox);
 
         List<FlowLayout> buttons = new ArrayList<>();
@@ -806,7 +1107,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 UITheme.TEXT_PRIMARY, width, () -> spawnAllGroup(gid));
         addRowButton(buttons, widths, Component.translatable("gui.bots.kill_all"),
                 UITheme.DANGER, width, () -> killAllGroup(gid));
-        if (info != null && !"pending".equals(info.id())) {
+        if (!"pending".equals(info.id())) {
             addRowButton(buttons, widths, Component.translatable("gui.bots.remark"),
                     UITheme.TEXT_PRIMARY, width, () -> openRemarkPopup(
                             Component.translatable("gui.bots.group_remark_title", info.name()).getString(),
@@ -921,39 +1222,49 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     /**
-     * Narrow mode: bot picker as chips packed into wrapped rows, under the
-     * same two group headers as the wide list (with their scoped
-     * all-online/all-offline pills and the collapsible batch section).
+     * Narrow mode: bot picker as chips packed into wrapped rows, showing
+     * only the active tab's list — 单个 chips, or each 小组 header (scoped
+     * pills, collapsible) with its chips on the 批量 tab.
      */
     private void rebuildChips(List<FakePlayersSyncPayload.BotInfo> shown) {
-        this.listContent.clearChildren();
-        if (shown.isEmpty() && displayGroups().isEmpty()) {
-            this.listContent.child(wrappingLabel(
-                    Component.translatable("gui.bots.empty"), UITheme.TEXT_SECONDARY));
+        FlowLayout content = this.batchTabSelected ? this.batchContent : this.singleContent;
+        if (content == null) {
             return;
         }
+        content.clearChildren();
         int inner = Math.max(60, windowWidth() - 28);
-        List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, "");
-        this.listContent.child(buildGroupHeader(single, inner, null));
-        if (single.isEmpty()) {
-            this.listContent.child(wrappingLabel(
-                    Component.translatable("gui.bots.group_single_empty"), UITheme.TEXT_MUTED));
+        if (!this.batchTabSelected) {
+            List<FakePlayersSyncPayload.BotInfo> single = groupBots(shown, "");
+            if (single.isEmpty()) {
+                content.child(wrappingLabel(
+                        Component.translatable("gui.bots.group_single_empty"),
+                        UITheme.TEXT_MUTED));
+            }
+            addChips(content, single, inner);
+            return;
         }
-        addChips(single, inner);
-        for (FakePlayersSyncPayload.GroupInfo group : displayGroups()) {
+        List<FakePlayersSyncPayload.GroupInfo> groups = displayGroups();
+        if (groups.isEmpty()) {
+            content.child(wrappingLabel(
+                    Component.translatable("gui.bots.group_batch_empty"),
+                    UITheme.TEXT_MUTED));
+        }
+        for (FakePlayersSyncPayload.GroupInfo group : groups) {
             List<FakePlayersSyncPayload.BotInfo> members = groupBots(shown, group.id());
-            this.listContent.child(buildGroupHeader(members, inner, group));
+            content.child(buildGroupHeader(members, inner, group));
             if (!this.collapsedGroups.contains(group.id())) {
                 if (members.isEmpty()) {
-                    this.listContent.child(wrappingLabel(
-                            Component.translatable("gui.bots.group_batch_empty"), UITheme.TEXT_MUTED));
+                    content.child(wrappingLabel(
+                            Component.translatable("gui.bots.group_batch_empty"),
+                            UITheme.TEXT_MUTED));
                 }
-                addChips(members, inner);
+                addChips(content, members, inner);
             }
         }
     }
 
-    private void addChips(List<FakePlayersSyncPayload.BotInfo> group, int inner) {
+    private void addChips(FlowLayout content,
+                          List<FakePlayersSyncPayload.BotInfo> group, int inner) {
         FlowLayout row = null;
         int rowUsed = 0;
         for (FakePlayersSyncPayload.BotInfo bot : group) {
@@ -961,7 +1272,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             if (row == null || rowUsed + 3 + chipW > inner) {
                 row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
                 row.gap(3);
-                this.listContent.child(row);
+                content.child(row);
                 rowUsed = 0;
             }
             row.child(buildBotChip(bot, chipW));
@@ -1189,20 +1500,21 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         sendAction(name, FakePlayerActionPayload.ACTION_KILL, 0, false);
     }
 
-    // ----------------------------------------------------------------- right
+    // ------------------------------------------------------------ detail
 
+    /** Right column (wide): selected bot's detail/inventory, own scroll. */
     private FlowLayout buildRightPanel() {
-        FlowLayout panel = UIContainers.verticalFlow(Sizing.fixed(rightWidth()), Sizing.fill(99));
+        FlowLayout panel = UIContainers.verticalFlow(
+                Sizing.fixed(detailWidth()), Sizing.fixed(columnsHeight()));
         panel.surface(Surface.flat(UITheme.BG_INSET));
         panel.padding(Insets.of(8));
         this.inventoryContent = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content());
         this.inventoryContent.gap(4);
         this.inventoryScroll = UIContainers.<FlowLayout>verticalScroll(
-                Sizing.fill(100), Sizing.fixed(Math.max(40, contentHeight() - 16)),
+                Sizing.fill(100), Sizing.fixed(Math.max(40, columnsHeight() - 16)),
                 this.inventoryContent);
-        this.inventoryScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+        this.inventoryScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.SCROLLBAR_THUMB)));
         panel.child(this.inventoryScroll);
-        rebuildInventory();
         return panel;
     }
 
@@ -1629,10 +1941,12 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 ? Component.translatable(noticeKey)
                 : Component.translatable(noticeKey, noticeArg);
         this.noticeLabel.text(notice);
+        this.noticeLabel.tooltip(notice);
     }
 
     private void spawnFromInput() {
-        String name = this.nameBox.getValue().trim();
+        this.nameDraft = this.nameBox.getValue();
+        String name = this.nameDraft.trim();
         if (name.isEmpty()) {
             return;
         }
@@ -1654,8 +1968,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                             botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true, "pending", ""));
                 }
             }
-            
-            rebuildList();
+            // Narrow: jump to the 批量 tab so the new 小组 is visible.
+            if (this.narrowLayout) {
+                this.batchTabSelected = true;
+                rebuildPanelsPreservingState();
+            } else {
+                rebuildList();
+            }
             sendAction(name, FakePlayerActionPayload.ACTION_BATCH_SPAWN, 0, false);
             return;
         }
@@ -1690,7 +2009,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     /**
      * Batch-summon popup: asks only how many. Names are fully automatic
-     * (bot + next free numbers) with a live preview; confirm sends just
+     * (botN continuing after the largest existing number) with a preview; confirm sends just
      * the count and the server generates the final names, avoiding
      * existing records and online real players. Acrylic dialog + pill
      * buttons in the neutral gray theme; width follows the window so
@@ -1777,24 +2096,38 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     /**
-     * Client preview of the auto names: bot + next numbers avoiding every
-     * known record (both groups). The server repeats this authoritatively
-     * and also avoids online real players, so a name taken by a real
-     * player shifts the actual names by one number.
+     * Client preview of the auto names: numbering continues after the
+     * largest existing botN across both lists (single bot1-bot3 exist ->
+     * batch bot4, bot5, ...), never filling gaps below it, so the batch
+     * column reads as one clean sequential run instead of interleaving
+     * with the single list's numbers. The server repeats this
+     * authoritatively and also avoids online real players.
      */
     private List<String> previewBatchNames(int count) {
         Set<String> taken = new LinkedHashSet<>();
+        long next = 1;
         for (FakePlayersSyncPayload.BotInfo bot : shownBots()) {
             taken.add(bot.name().toLowerCase(java.util.Locale.ROOT));
+            next = Math.max(next, botNumber(bot.name()) + 1);
         }
         List<String> names = new ArrayList<>(count);
-        for (int n = 1; names.size() < count; n++) {
+        for (long n = next; names.size() < count; n++) {
             String candidate = "bot" + n;
+            if (candidate.length() > 16) {
+                break;
+            }
             if (taken.add(candidate)) {
                 names.add(candidate);
             }
         }
         return names;
+    }
+
+    /** N for a botN name (any case), or 0 for other names. */
+    private static long botNumber(String name) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?i)^bot([0-9]{1,13})$").matcher(name == null ? "" : name);
+        return matcher.matches() ? Long.parseLong(matcher.group(1)) : 0;
     }
 
     private void updateBatchPreview() {
@@ -1839,9 +2172,15 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                         botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true, "pending", ""));
             }
         }
-        
         hideBatchPopup();
-        rebuildList();
+        // Narrow: jump to the 批量 tab so the new 小组 is visible (the
+        // typed single-summon input survives via nameDraft).
+        if (this.narrowLayout && !this.batchTabSelected) {
+            this.batchTabSelected = true;
+            rebuildPanelsPreservingState();
+        } else {
+            rebuildList();
+        }
         sendGlobalAction(FakePlayerActionPayload.ACTION_BATCH_SPAWN_AUTO, count);
     }
 

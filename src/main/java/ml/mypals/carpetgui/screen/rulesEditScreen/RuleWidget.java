@@ -394,7 +394,7 @@ public class RuleWidget {
       this.wideInputWrapper = wrapper;
       wrapper.verticalAlignment(VerticalAlignment.CENTER);
       ScrollContainer<FlowLayout> scroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(100), content);
-      scroll.scrollbarThiccness(5);
+      scroll.scrollbarThiccness(3);
       wrapper.child(scroll);
       rightCol.child(wrapper);
    }

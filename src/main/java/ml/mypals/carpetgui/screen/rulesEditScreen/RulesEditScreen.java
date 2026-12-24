@@ -21,7 +21,6 @@ import ml.mypals.carpetgui.CarpetGUIClient;
 import ml.mypals.carpetgui.network.RuleData;
 import ml.mypals.carpetgui.screen.ScreenTabBar;
 import ml.mypals.carpetgui.screen.ScreenUtils;
-import ml.mypals.carpetgui.screen.SettingsPanel;
 import ml.mypals.carpetgui.screen.ruleGroup.RuleCommand;
 import ml.mypals.carpetgui.screen.ruleGroup.RuleGroup;
 import ml.mypals.carpetgui.screen.ruleGroup.RuleGroupLoader;
@@ -254,7 +253,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.rebuildSearchHistory();
       this.rulesListLayout = UIContainers.verticalFlow(Sizing.fill(99), Sizing.content());
       this.rulesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fixed(this.rulesScrollHeight()), this.rulesListLayout);
-      this.rulesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+      this.rulesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.SCROLLBAR_THUMB)));
       this.rulesListLayout.cullOutside(this.rulesScroll);
       leftPanel.child(this.rulesScroll);
       // Category side panel: fixed breakpoint width (compact 150, regular
@@ -286,9 +285,9 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.categoriesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100),
             this.narrowMode ? Sizing.fixed(52) : Sizing.fixed(Math.max(60, this.contentHeight() - 70)),
             this.categoriesListLayout);
-      this.categoriesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.ACCENT_DIM)));
+      this.categoriesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.ofArgb(UITheme.SCROLLBAR_THUMB)));
       this.categoriesScroll.surface(UITheme.inset());
-      this.categoriesScroll.scrollbarThiccness(10);
+      this.categoriesScroll.scrollbarThiccness(3);
       rightPanel.child(this.categoriesScroll);
       // Narrow: single column, category strip folded on top of the rule list.
       // Otherwise: rule list + category side panel side by side.
@@ -1065,9 +1064,7 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
 
    public void onClose() {
       RuleWidget.closeActiveDropdown();
-      if (SettingsPanel.isOpen((FlowLayout)this.uiAdapter.rootComponent)) {
-         SettingsPanel.close();
-      } else if (!this.instantAffect) {
+      if (!this.instantAffect) {
          ScreenUtils.showSaveGroupDialog((FlowLayout)this.uiAdapter.rootComponent, this.dialogOverlay);
       } else {
          super.onClose();
