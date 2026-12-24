@@ -27,7 +27,7 @@ jobs:
           gradle-version: "9.8.2"
 
       - name: Build all registered versions
-        run: gradle chiseledBuild --stacktrace
+        run: gradle :1.20.1:build :1.21.1:build :1.21.10:build --stacktrace
 
       - name: Upload jars
         uses: actions/upload-artifact@v4
