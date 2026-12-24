@@ -495,6 +495,20 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
       } catch (Exception e) {
          LOGGER.warn("[CarpetGUI Plus] Failed to default Carpet language to zh_cn", e);
       }
+      // Fake-player page needs Carpet's commandPlayer rule; enable it by
+      // default so users don't have to know to turn it on first. Reflection
+      // because the field type differs across Carpet versions (boolean/String).
+      try {
+         java.lang.reflect.Field commandPlayer = CarpetSettings.class.getField("commandPlayer");
+         if (commandPlayer.getType() == boolean.class) {
+            commandPlayer.setBoolean(null, true);
+         } else {
+            commandPlayer.set(null, "true");
+         }
+         LOGGER.info("[CarpetGUI Plus] Carpet commandPlayer rule enabled by default");
+      } catch (Exception e) {
+         LOGGER.warn("[CarpetGUI Plus] Failed to enable commandPlayer by default", e);
+      }
       prefabManager = new PrefabManager(server);
       prefabManager.init();
       getFakePlayerManager(server);
