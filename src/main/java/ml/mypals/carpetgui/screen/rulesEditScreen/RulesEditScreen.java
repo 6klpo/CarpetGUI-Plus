@@ -87,6 +87,8 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
    private LabelComponent currentCategoryLabel;
    private LabelComponent translationHintLabel;
    private TextBoxComponent searchBox;
+   private FlowLayout searchHistoryRow;
+   private String lastRecordedQuery = "";
    /** Active category tab: 0=functions, 1=gameplay, 2=managers. */
    private int activeCategoryTab = 0;
    private FlowLayout tabFunctions;
@@ -167,8 +169,13 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.searchBox.carpetGUI$focusGained().subscribe((FocusGained)(source) -> this.onSearch(this.searchBox.getValue()));
       searchRow.child(this.searchBox);
       leftPanel.child(searchRow);
+      this.searchHistoryRow = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.content());
+      this.searchHistoryRow.verticalAlignment(VerticalAlignment.CENTER);
+      this.searchHistoryRow.padding(Insets.of(2, 2, 4, 4));
+      leftPanel.child(this.searchHistoryRow);
+      this.rebuildSearchHistory();
       this.rulesListLayout = UIContainers.verticalFlow(Sizing.fill(99), Sizing.content());
-      this.rulesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(90), this.rulesListLayout);
+      this.rulesScroll = UIContainers.<FlowLayout>verticalScroll(Sizing.fill(100), Sizing.fill(82), this.rulesListLayout);
       this.rulesScroll.scrollbar(ScrollContainer.Scrollbar.flat(Color.WHITE));
       this.rulesListLayout.cullOutside(this.rulesScroll);
       leftPanel.child(this.rulesScroll);
@@ -326,6 +333,68 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.searchDebounceTicks = SEARCH_DEBOUNCE_TICKS;
    }
 
+   /** Rebuilds the search-history chip row under the search box (click a chip to refill). */
+   private void rebuildSearchHistory() {
+      if (this.searchHistoryRow == null) {
+         return;
+      }
+      this.searchHistoryRow.clearChildren();
+      LabelComponent title = UIComponents.label(Component.translatable("gui.search.history"));
+      title.color(Color.ofArgb(0xFFAAAAAA));
+      title.carpetGUI$margins(Insets.of(0, 0, 0, 4));
+      this.searchHistoryRow.child(title);
+      List<String> history = CarpetGUIConfigManager.readSearchHistory();
+      if (history.isEmpty()) {
+         LabelComponent empty = UIComponents.label(Component.translatable("gui.search.history.empty"));
+         empty.color(Color.ofArgb(0xFF777777));
+         this.searchHistoryRow.child(empty);
+         return;
+      }
+      int shown = 0;
+      for (String term : history) {
+         if (++shown > 5) {
+            break;
+         }
+         this.searchHistoryRow.child(this.buildSearchHistoryChip(term));
+      }
+      FlowLayout clear = UIContainers.horizontalFlow(Sizing.content(), Sizing.content());
+      clear.padding(Insets.of(2, 2, 5, 5));
+      clear.carpetGUI$margins(Insets.of(0, 0, 0, 4));
+      clear.verticalAlignment(VerticalAlignment.CENTER);
+      clear.carpetGUI$cursorStyle(CursorStyle.HAND);
+      LabelComponent clearLabel = UIComponents.label(Component.translatable("gui.search.history.clear"));
+      clearLabel.color(Color.ofArgb(0xFFE0A24B));
+      clear.child(clearLabel);
+      clear.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
+         CarpetGUIConfigManager.clearSearchHistory();
+         this.lastRecordedQuery = "";
+         this.rebuildSearchHistory();
+         return true;
+      });
+      this.searchHistoryRow.child(clear);
+   }
+
+   private FlowLayout buildSearchHistoryChip(String term) {
+      FlowLayout chip = UIContainers.horizontalFlow(Sizing.content(), Sizing.content());
+      chip.padding(Insets.of(2, 2, 5, 5));
+      chip.carpetGUI$margins(Insets.of(0, 0, 0, 4));
+      chip.verticalAlignment(VerticalAlignment.CENTER);
+      chip.carpetGUI$cursorStyle(CursorStyle.HAND);
+      chip.surface(Surface.flat(537265670));
+      String display = term.length() > 14 ? term.substring(0, 14) + "…" : term;
+      LabelComponent label = UIComponents.label(Component.literal(display));
+      label.color(Color.WHITE);
+      chip.child(label);
+      chip.carpetGUI$tooltip(Component.literal(term));
+      chip.carpetGUI$mouseDown().subscribe((MouseDown)(ev, btn) -> {
+         this.searchBox.setValue(term);
+         this.onSearch(term);
+         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+         return true;
+      });
+      return chip;
+   }
+
    /** Root component for overlays that must escape scroll-container clipping (e.g. dropdown lists). */
    public FlowLayout rootComponent() {
       return this.uiAdapter == null ? null : (FlowLayout) this.uiAdapter.rootComponent;
@@ -369,6 +438,11 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       this.lastRuleListScroll = keepScroll && rmax != 0 ? roffset / (double)rmax : (double)0.0F;
       String query = this.searchBox.getValue();
       this.lastQuery = query;
+      if (!query.trim().isEmpty() && !Objects.equals(query, this.lastRecordedQuery)) {
+         this.lastRecordedQuery = query;
+         CarpetGUIConfigManager.recordSearchHistory(query);
+         this.rebuildSearchHistory();
+      }
       Predicate<RuleData> visible = this.filterPredicate(query);
       if (!query.isEmpty()) {
          String lowerQuery = query.toLowerCase(Locale.ROOT);

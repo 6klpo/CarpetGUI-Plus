@@ -111,5 +111,8 @@
   "commands.rulestack.undo.not_found": "Rule %s not in pending changes",
   "gui.rulestack.undo_only_pending": "Only pending changes can be undone",
   "gui.rulestack.btn.pop.tip": "Pending view: checks scope the undo; unchecked = undo all",
-  "gui.translation.auto.fail": "Auto-translation failed (all engines tried)"
+  "gui.translation.auto.fail": "Auto-translation failed (all engines tried)",
+  "gui.search.history": "History:",
+  "gui.search.history.empty": "none yet",
+  "gui.search.history.clear": "Clear"
 }

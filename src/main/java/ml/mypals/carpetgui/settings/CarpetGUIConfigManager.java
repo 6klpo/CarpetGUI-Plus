@@ -20,8 +20,10 @@ public class CarpetGUIConfigManager {
    public static final Path CarpetGUI_DIR;
    private static final Path FAVORITE_RULES_FILE;
    private static final Path RECENT_RULES_FILE;
+   private static final Path SEARCH_HISTORY_FILE;
    private static final Path UI_CONFIG_FILE;
    public static final int MAX_RECENT_RULES = 30;
+   public static final int MAX_SEARCH_HISTORY = 10;
    public static final int DEFAULT_MENU_SIZE = 100;
    public static final int MIN_MENU_SIZE = 50;
    public static final int MAX_MENU_SIZE = 100;
@@ -57,6 +59,10 @@ public class CarpetGUIConfigManager {
 
          if (!Files.exists(RECENT_RULES_FILE, new LinkOption[0])) {
             Files.writeString(RECENT_RULES_FILE, "# CarpetGUI Plus Recent Rules (most recent first)\n");
+         }
+
+         if (!Files.exists(SEARCH_HISTORY_FILE, new LinkOption[0])) {
+            Files.writeString(SEARCH_HISTORY_FILE, "# CarpetGUI Plus Search History (most recent first)\n");
          }
 
          // Translation override template: copied once so users have a ready-to-edit example.
@@ -281,6 +287,76 @@ public class CarpetGUIConfigManager {
       }
    }
 
+   public static List<String> readSearchHistory() {
+      try {
+         if (Files.exists(SEARCH_HISTORY_FILE, new LinkOption[0])) {
+            return (List)Files.readAllLines(SEARCH_HISTORY_FILE).stream()
+                    .map(String::trim)
+                    .filter((line) -> !line.isEmpty() && !line.equals("# CarpetGUI Plus Search History (most recent first)"))
+                    .collect(Collectors.toList());
+         }
+      } catch (IOException e) {
+         e.printStackTrace();
+      }
+
+      return new ArrayList();
+   }
+
+   public static void writeSearchHistory(List<String> history) {
+      try {
+         if (!Files.exists(CarpetGUI_DIR, new LinkOption[0])) {
+            Files.createDirectories(CarpetGUI_DIR);
+         }
+
+         List<String> content = new ArrayList();
+         content.add("# CarpetGUI Plus Search History (most recent first)\n");
+         if (history != null) {
+            content.addAll(history);
+         }
+
+         Files.write(SEARCH_HISTORY_FILE, content);
+      } catch (IOException e) {
+         e.printStackTrace();
+      }
+   }
+
+   /**
+    * Records a search term at the front of the history and returns the updated list.
+    * Typing is coalesced: a longer term replaces its own prefixes ("t" -> "tn" -> "tnt"
+    * leaves only "tnt"), and shortening back to a prefix of an existing term is ignored,
+    * so backspacing does not pollute the history with partial words.
+    */
+   public static List<String> recordSearchHistory(String query) {
+      List<String> history = readSearchHistory();
+      if (query == null || query.trim().isEmpty()) {
+         return history;
+      }
+
+      String term = query.trim();
+      String lowerTerm = term.toLowerCase(java.util.Locale.ROOT);
+      for (String existing : history) {
+         String lowerExisting = existing.toLowerCase(java.util.Locale.ROOT);
+         if (lowerExisting.length() > lowerTerm.length() && lowerExisting.startsWith(lowerTerm)) {
+            return history;
+         }
+      }
+
+      history.removeIf((existing) -> {
+         String lowerExisting = existing.toLowerCase(java.util.Locale.ROOT);
+         return lowerExisting.equals(lowerTerm) || lowerTerm.startsWith(lowerExisting);
+      });
+      history.add(0, term);
+      if (history.size() > MAX_SEARCH_HISTORY) {
+         history = new ArrayList(history.subList(0, MAX_SEARCH_HISTORY));
+      }
+      writeSearchHistory(history);
+      return history;
+   }
+
+   public static void clearSearchHistory() {
+      writeSearchHistory(new ArrayList());
+   }
+
    public static void addFavoriteRule(String rule) {
       if (rule != null && !rule.trim().isEmpty()) {
          List<String> rules = readFavoriteRules();
@@ -304,6 +380,7 @@ public class CarpetGUIConfigManager {
       CarpetGUI_DIR = CONFIG_DIR.resolve("carpetguiplus");
       FAVORITE_RULES_FILE = CarpetGUI_DIR.resolve("favoriteRules.conf");
       RECENT_RULES_FILE = CarpetGUI_DIR.resolve("recentRules.conf");
+      SEARCH_HISTORY_FILE = CarpetGUI_DIR.resolve("searchHistory.conf");
       UI_CONFIG_FILE = CarpetGUI_DIR.resolve("ui.properties");
    }
 }

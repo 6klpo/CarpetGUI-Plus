@@ -116,5 +116,8 @@
   "commands.rulestack.undo.success": "已回退 %s 条规则：",
   "commands.rulestack.undo.not_found": "未提交的变更中找不到规则 %s",
   "gui.rulestack.undo_only_pending": "仅未提交的变更可单条回退",
-  "gui.rulestack.btn.pop.tip": "未提交视图：勾选后只回退勾选的规则；未勾选则回退全部"
+  "gui.rulestack.btn.pop.tip": "未提交视图：勾选后只回退勾选的规则；未勾选则回退全部",
+  "gui.search.history": "搜索历史：",
+  "gui.search.history.empty": "暂无",
+  "gui.search.history.clear": "清空"
 }
