@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import ml.mypals.carpetgui.network.RuleData;
 import ml.mypals.carpetgui.network.client.CarpetGUIClientPacketHandler;
+import ml.mypals.carpetgui.network.server.FakePlayerInventoryPayload;
+import ml.mypals.carpetgui.network.server.FakePlayersSyncPayload;
 import ml.mypals.carpetgui.network.server.HelloPacketPayload;
 import ml.mypals.carpetgui.network.server.RuleStackSyncPayload;
 import ml.mypals.carpetgui.network.server.RulesPacketPayload;
@@ -97,6 +99,8 @@ public class CarpetGUIClient implements ClientModInitializer {
       ClientPlayNetworking.registerGlobalReceiver(HelloPacketPayload.ID, (payload, context) -> CarpetGUIClientPacketHandler.handleHelloPacket(payload));
       ClientPlayNetworking.registerGlobalReceiver(RuleStackSyncPayload.ID, (payload, context) -> CarpetGUIClientPacketHandler.handleRuleStackSync(payload));
       ClientPlayNetworking.registerGlobalReceiver(RulesPacketPayload.ID, (payload, context) -> CarpetGUIClientPacketHandler.handleRulesPacket(payload));
+      ClientPlayNetworking.registerGlobalReceiver(FakePlayersSyncPayload.ID, (payload, context) -> CarpetGUIClientPacketHandler.handleFakePlayersSync(payload));
+      ClientPlayNetworking.registerGlobalReceiver(FakePlayerInventoryPayload.ID, (payload, context) -> CarpetGUIClientPacketHandler.handleFakePlayerInventory(payload));
       //?} elif >=1.19.4 {
       /*ClientPlayNetworking.registerGlobalReceiver(
               HelloPacketPayload.ID,
@@ -118,6 +122,20 @@ public class CarpetGUIClient implements ClientModInitializer {
                   CarpetGUIClientPacketHandler.handleRulesPacket(rulesPacketPayload);
               }
       );
+
+      ClientPlayNetworking.registerGlobalReceiver(
+              FakePlayersSyncPayload.ID,
+              (fakePlayersSyncPayload, localPlayer, packetSender) -> {
+                  CarpetGUIClientPacketHandler.handleFakePlayersSync(fakePlayersSyncPayload);
+              }
+      );
+
+      ClientPlayNetworking.registerGlobalReceiver(
+              FakePlayerInventoryPayload.ID,
+              (fakePlayerInventoryPayload, localPlayer, packetSender) -> {
+                  CarpetGUIClientPacketHandler.handleFakePlayerInventory(fakePlayerInventoryPayload);
+              }
+      );
       *///?} else {
       /*ClientPlayNetworking.registerGlobalReceiver(
               HelloPacketPayload.ID,
@@ -137,6 +155,20 @@ public class CarpetGUIClient implements ClientModInitializer {
               RulesPacketPayload.ID,
               (client, handler, buf, responseSender) -> {
                   CarpetGUIClientPacketHandler.handleRulesPacket(RulesPacketPayload.read(buf));
+              }
+      );
+
+      ClientPlayNetworking.registerGlobalReceiver(
+              FakePlayersSyncPayload.ID,
+              (client, handler, buf, responseSender) -> {
+                  CarpetGUIClientPacketHandler.handleFakePlayersSync(FakePlayersSyncPayload.read(buf));
+              }
+      );
+
+      ClientPlayNetworking.registerGlobalReceiver(
+              FakePlayerInventoryPayload.ID,
+              (client, handler, buf, responseSender) -> {
+                  CarpetGUIClientPacketHandler.handleFakePlayerInventory(FakePlayerInventoryPayload.read(buf));
               }
       );
       *///?}

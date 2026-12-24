@@ -3,6 +3,9 @@ package ml.mypals.carpetgui.network.server;
 import java.util.List;
 import ml.mypals.carpetgui.CarpetGUI;
 import ml.mypals.carpetgui.network.RuleData;
+import ml.mypals.carpetgui.fakePlayer.FakePlayerManager;
+import ml.mypals.carpetgui.network.client.FakePlayerActionPayload;
+import ml.mypals.carpetgui.network.client.RequestFakePlayersPayload;
 import ml.mypals.carpetgui.network.client.RequestRuleStackPayload;
 import ml.mypals.carpetgui.network.client.RequestRulesPayload;
 import ml.mypals.carpetgui.ruleStack.Prefab;
@@ -51,6 +54,76 @@ public class CarpetGUIServerPacketHandler {
             //?}
          }
       });
+   }
+
+   public static void handleRequestFakePlayers(RequestFakePlayersPayload payload, ServerPlayer player, MinecraftServer server) {
+      server.execute(() -> {
+         FakePlayerManager manager = CarpetGUI.getFakePlayerManager(server);
+         if (!manager.isAllowed(player)) {
+            sendFakePlayers(player, new FakePlayersSyncPayload(List.of(), "gui.bots.notice.no_permission", ""));
+            return;
+         }
+         sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), "", ""));
+      });
+   }
+
+   public static void handleFakePlayerAction(FakePlayerActionPayload payload, ServerPlayer player, MinecraftServer server) {
+      server.execute(() -> {
+         FakePlayerManager manager = CarpetGUI.getFakePlayerManager(server);
+         String name = payload.name() == null ? "" : payload.name().trim();
+         if (!manager.isAllowed(player)) {
+            sendFakePlayers(player, new FakePlayersSyncPayload(List.of(), "gui.bots.notice.no_permission", ""));
+            return;
+         }
+         switch (payload.action()) {
+            case FakePlayerActionPayload.ACTION_SPAWN -> {
+               String notice = manager.spawn(player, name);
+               sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), notice, name));
+               sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
+            }
+            case FakePlayerActionPayload.ACTION_KILL -> {
+               String notice = manager.kill(name);
+               sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), notice, name));
+               sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
+            }
+            case FakePlayerActionPayload.ACTION_DELETE_RECORD -> {
+               String notice = manager.deleteRecord(name);
+               sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), notice, name));
+            }
+            case FakePlayerActionPayload.ACTION_INVENTORY ->
+               sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
+            case FakePlayerActionPayload.ACTION_TAKE_FROM_BOT -> {
+               String notice = manager.transfer(player, name, true, payload.slot(), payload.half());
+               sendFakePlayerInventory(player, manager.inventoryPayload(player, name, notice));
+            }
+            case FakePlayerActionPayload.ACTION_GIVE_TO_BOT -> {
+               String notice = manager.transfer(player, name, false, payload.slot(), payload.half());
+               sendFakePlayerInventory(player, manager.inventoryPayload(player, name, notice));
+            }
+            default -> sendFakePlayers(player,
+                    new FakePlayersSyncPayload(manager.listBots(), "gui.bots.notice.unknown_action", name));
+         }
+      });
+   }
+
+   private static void sendFakePlayers(ServerPlayer player, FakePlayersSyncPayload payload) {
+      //? if <1.19.4 {
+      /*FriendlyByteBuf buf = PacketByteBufs.create();
+      payload.write(buf);
+      ServerPlayNetworking.send(player, FakePlayersSyncPayload.ID, buf);
+      *///?} else {
+      ServerPlayNetworking.send(player, payload);
+      //?}
+   }
+
+   private static void sendFakePlayerInventory(ServerPlayer player, FakePlayerInventoryPayload payload) {
+      //? if <1.19.4 {
+      /*FriendlyByteBuf buf = PacketByteBufs.create();
+      payload.write(buf);
+      ServerPlayNetworking.send(player, FakePlayerInventoryPayload.ID, buf);
+      *///?} else {
+      ServerPlayNetworking.send(player, payload);
+      //?}
    }
 
    private static RuleStackSyncPayload.LayerInfo convertLayerToInfo(RuleLayer layer) {

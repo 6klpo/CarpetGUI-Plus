@@ -17,9 +17,12 @@ import java.util.stream.Collectors;
 import ml.mypals.carpetgui.CarpetGUIClient;
 import ml.mypals.carpetgui.localCache.RulesCacheManager;
 import ml.mypals.carpetgui.network.RuleData;
+import ml.mypals.carpetgui.network.server.FakePlayerInventoryPayload;
+import ml.mypals.carpetgui.network.server.FakePlayersSyncPayload;
 import ml.mypals.carpetgui.network.server.HelloPacketPayload;
 import ml.mypals.carpetgui.network.server.RuleStackSyncPayload;
 import ml.mypals.carpetgui.network.server.RulesPacketPayload;
+import ml.mypals.carpetgui.screen.fakePlayer.FakePlayerScreen;
 import ml.mypals.carpetgui.screen.ruleGroup.RuleGroupScreen;
 import ml.mypals.carpetgui.screen.ruleStack.RuleStackData;
 import ml.mypals.carpetgui.screen.ruleStack.RuleStackScreen;
@@ -135,6 +138,44 @@ public class CarpetGUIClientPacketHandler {
       /*net.minecraft.network.FriendlyByteBuf buf = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
       payload.write(buf);
       ClientPlayNetworking.send(RequestRulesPayload.ID, buf);
+      *///?} else {
+      ClientPlayNetworking.send(payload);
+      //?}
+   }
+
+   public static void handleFakePlayersSync(FakePlayersSyncPayload payload) {
+      Minecraft.getInstance().execute(() -> {
+         CarpetGUIClient.hasModOnServer = true;
+         if (FakePlayerScreen.INSTANCE != null) {
+            FakePlayerScreen.INSTANCE.onSync(payload);
+         }
+      });
+   }
+
+   public static void handleFakePlayerInventory(FakePlayerInventoryPayload payload) {
+      Minecraft.getInstance().execute(() -> {
+         CarpetGUIClient.hasModOnServer = true;
+         if (FakePlayerScreen.INSTANCE != null) {
+            FakePlayerScreen.INSTANCE.onInventory(payload);
+         }
+      });
+   }
+
+   public static void send(RequestFakePlayersPayload payload) {
+      //? if <1.19.4 {
+      /*net.minecraft.network.FriendlyByteBuf buf = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
+      payload.write(buf);
+      ClientPlayNetworking.send(RequestFakePlayersPayload.ID, buf);
+      *///?} else {
+      ClientPlayNetworking.send(payload);
+      //?}
+   }
+
+   public static void send(FakePlayerActionPayload payload) {
+      //? if <1.19.4 {
+      /*net.minecraft.network.FriendlyByteBuf buf = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
+      payload.write(buf);
+      ClientPlayNetworking.send(FakePlayerActionPayload.ID, buf);
       *///?} else {
       ClientPlayNetworking.send(payload);
       //?}

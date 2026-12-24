@@ -27,10 +27,15 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import com.google.gson.stream.JsonReader;
+import ml.mypals.carpetgui.fakePlayer.FakePlayerManager;
 import ml.mypals.carpetgui.network.RuleData;
+import ml.mypals.carpetgui.network.client.FakePlayerActionPayload;
+import ml.mypals.carpetgui.network.client.RequestFakePlayersPayload;
 import ml.mypals.carpetgui.network.client.RequestRuleStackPayload;
 import ml.mypals.carpetgui.network.client.RequestRulesPayload;
 import ml.mypals.carpetgui.network.server.CarpetGUIServerPacketHandler;
+import ml.mypals.carpetgui.network.server.FakePlayerInventoryPayload;
+import ml.mypals.carpetgui.network.server.FakePlayersSyncPayload;
 import ml.mypals.carpetgui.network.server.HelloPacketPayload;
 import ml.mypals.carpetgui.network.server.RuleStackSyncPayload;
 import ml.mypals.carpetgui.network.server.RulesPacketPayload;
@@ -72,6 +77,8 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
    public static final String VERSION = /*$ mod_version*/ "2.0.0";
    public static final String MINECRAFT = /*$ minecraft*/ "26.2";
    private static PrefabManager prefabManager;
+   private static FakePlayerManager fakePlayerManager;
+   private static MinecraftServer fakePlayerManagerServer;
 
    public void onInitialize() {
       CarpetServer.manageExtension(this);
@@ -83,9 +90,13 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
       //? if >=1.20.5 {
       PayloadTypeRegistry.serverboundPlay().register(RequestRulesPayload.ID, RequestRulesPayload.CODEC);
       PayloadTypeRegistry.serverboundPlay().register(RequestRuleStackPayload.ID, RequestRuleStackPayload.CODEC);
+      PayloadTypeRegistry.serverboundPlay().register(RequestFakePlayersPayload.ID, RequestFakePlayersPayload.CODEC);
+      PayloadTypeRegistry.serverboundPlay().register(FakePlayerActionPayload.ID, FakePlayerActionPayload.CODEC);
       PayloadTypeRegistry.clientboundPlay().register(RulesPacketPayload.ID, RulesPacketPayload.CODEC);
       PayloadTypeRegistry.clientboundPlay().register(HelloPacketPayload.ID, HelloPacketPayload.CODEC);
       PayloadTypeRegistry.clientboundPlay().register(RuleStackSyncPayload.ID, RuleStackSyncPayload.CODEC);
+      PayloadTypeRegistry.clientboundPlay().register(FakePlayersSyncPayload.ID, FakePlayersSyncPayload.CODEC);
+      PayloadTypeRegistry.clientboundPlay().register(FakePlayerInventoryPayload.ID, FakePlayerInventoryPayload.CODEC);
       ServerPlayNetworking.registerGlobalReceiver(RequestRulesPayload.ID, (payload, context) -> CarpetGUIServerPacketHandler.handleRequestRules(payload, context.player(),
          //? if <1.21.9 {
          /*java.util.Objects.requireNonNull(context.player().getServer())
@@ -94,6 +105,20 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
          //?}
       ));
       ServerPlayNetworking.registerGlobalReceiver(RequestRuleStackPayload.ID, (payload, context) -> CarpetGUIServerPacketHandler.handleRequestRuleStack(payload, context.player(),
+         //? if <1.21.9 {
+         /*java.util.Objects.requireNonNull(context.player().getServer())
+         *///?} else {
+         context.server()
+         //?}
+      ));
+      ServerPlayNetworking.registerGlobalReceiver(RequestFakePlayersPayload.ID, (payload, context) -> CarpetGUIServerPacketHandler.handleRequestFakePlayers(payload, context.player(),
+         //? if <1.21.9 {
+         /*java.util.Objects.requireNonNull(context.player().getServer())
+         *///?} else {
+         context.server()
+         //?}
+      ));
+      ServerPlayNetworking.registerGlobalReceiver(FakePlayerActionPayload.ID, (payload, context) -> CarpetGUIServerPacketHandler.handleFakePlayerAction(payload, context.player(),
          //? if <1.21.9 {
          /*java.util.Objects.requireNonNull(context.player().getServer())
          *///?} else {
@@ -109,6 +134,14 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
               (server, player, handler, buf, responseSender) ->
                       CarpetGUIServerPacketHandler.handleRequestRules(RequestRulesPayload.ID.read(buf), player, java.util.Objects.requireNonNull(player.getServer()))
       );
+      ServerPlayNetworking.registerGlobalReceiver(RequestFakePlayersPayload.ID.getId(),
+              (server, player, handler, buf, responseSender) ->
+                      CarpetGUIServerPacketHandler.handleRequestFakePlayers(RequestFakePlayersPayload.ID.read(buf), player, java.util.Objects.requireNonNull(player.getServer()))
+      );
+      ServerPlayNetworking.registerGlobalReceiver(FakePlayerActionPayload.ID.getId(),
+              (server, player, handler, buf, responseSender) ->
+                      CarpetGUIServerPacketHandler.handleFakePlayerAction(FakePlayerActionPayload.ID.read(buf), player, java.util.Objects.requireNonNull(player.getServer()))
+      );
       *///?} else {
       /*ServerPlayNetworking.registerGlobalReceiver(RequestRuleStackPayload.ID,
               (server, player, handler, buf, responseSender) ->
@@ -117,6 +150,14 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
       ServerPlayNetworking.registerGlobalReceiver(RequestRulesPayload.ID,
               (server, player, handler, buf, responseSender) ->
                       CarpetGUIServerPacketHandler.handleRequestRules(RequestRulesPayload.read(buf), player, java.util.Objects.requireNonNull(player.getServer()))
+      );
+      ServerPlayNetworking.registerGlobalReceiver(RequestFakePlayersPayload.ID,
+              (server, player, handler, buf, responseSender) ->
+                      CarpetGUIServerPacketHandler.handleRequestFakePlayers(RequestFakePlayersPayload.read(buf), player, java.util.Objects.requireNonNull(player.getServer()))
+      );
+      ServerPlayNetworking.registerGlobalReceiver(FakePlayerActionPayload.ID,
+              (server, player, handler, buf, responseSender) ->
+                      CarpetGUIServerPacketHandler.handleFakePlayerAction(FakePlayerActionPayload.read(buf), player, java.util.Objects.requireNonNull(player.getServer()))
       );
       *///?}
       //? if <1.19.4 {
@@ -128,6 +169,30 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
       *///?} else {
       ServerPlayConnectionEvents.JOIN.register((ServerPlayConnectionEvents.Join)(impl, sender, server) -> sender.sendPacket(new HelloPacketPayload()));
       //?}
+      ServerPlayConnectionEvents.JOIN.register((impl, sender, server) -> {
+         try {
+            getFakePlayerManager(server).onJoin(impl.player);
+         } catch (Exception e) {
+            LOGGER.warn("[FakePlayers] Join tracking failed", e);
+         }
+      });
+      ServerPlayConnectionEvents.DISCONNECT.register((impl, server) -> {
+         try {
+            if (fakePlayerManager != null && fakePlayerManagerServer == server) {
+               fakePlayerManager.onLeave(impl.player);
+            }
+         } catch (Exception e) {
+            LOGGER.warn("[FakePlayers] Leave tracking failed", e);
+         }
+      });
+   }
+
+   public static synchronized FakePlayerManager getFakePlayerManager(MinecraftServer server) {
+      if (fakePlayerManager == null || fakePlayerManagerServer != server) {
+         fakePlayerManager = new FakePlayerManager(server);
+         fakePlayerManagerServer = server;
+      }
+      return fakePlayerManager;
    }
 
    public static List<RuleData> getRules(String lang) {
@@ -422,10 +487,20 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
    public void onServerLoadedWorlds(MinecraftServer server) {
       prefabManager = new PrefabManager(server);
       prefabManager.init();
+      getFakePlayerManager(server);
    }
 
    public void onServerClosed(MinecraftServer server) {
       prefabManager = null;
+      if (fakePlayerManager != null && fakePlayerManagerServer == server) {
+         try {
+            fakePlayerManager.recordAllOnlineAsLeft();
+         } catch (Exception e) {
+            LOGGER.warn("[FakePlayers] Shutdown recording failed", e);
+         }
+      }
+      fakePlayerManager = null;
+      fakePlayerManagerServer = null;
    }
 
    public static PrefabManager getPrefabManager() {

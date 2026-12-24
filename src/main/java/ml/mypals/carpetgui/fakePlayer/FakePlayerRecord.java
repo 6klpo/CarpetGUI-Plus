@@ -1,0 +1,80 @@
+package ml.mypals.carpetgui.fakePlayer;
+
+import com.google.gson.JsonObject;
+import ml.mypals.carpetgui.network.server.FakePlayersSyncPayload;
+
+/**
+ * One recorded Carpet fake player in one world: where it was last seen and
+ * when it last joined / left. Persisted as JSON inside the world folder, so
+ * every save keeps its own list.
+ */
+public class FakePlayerRecord {
+    public String name;
+    public double x;
+    public double y;
+    public double z;
+    public String dimension = "minecraft:overworld";
+    public float yaw;
+    public float pitch;
+    public String gameMode = "survival";
+    public long lastJoin;
+    public long lastLeave;
+
+    public FakePlayerRecord(String name) {
+        this.name = name;
+    }
+
+    public JsonObject toJson() {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("name", name);
+        obj.addProperty("x", x);
+        obj.addProperty("y", y);
+        obj.addProperty("z", z);
+        obj.addProperty("dimension", dimension);
+        obj.addProperty("yaw", yaw);
+        obj.addProperty("pitch", pitch);
+        obj.addProperty("gameMode", gameMode);
+        obj.addProperty("lastJoin", lastJoin);
+        obj.addProperty("lastLeave", lastLeave);
+        return obj;
+    }
+
+    public static FakePlayerRecord fromJson(JsonObject obj) {
+        FakePlayerRecord record = new FakePlayerRecord(obj.get("name").getAsString());
+        record.x = getDouble(obj, "x");
+        record.y = getDouble(obj, "y");
+        record.z = getDouble(obj, "z");
+        if (obj.has("dimension")) {
+            record.dimension = obj.get("dimension").getAsString();
+        }
+        record.yaw = (float) getDouble(obj, "yaw");
+        record.pitch = (float) getDouble(obj, "pitch");
+        if (obj.has("gameMode")) {
+            record.gameMode = obj.get("gameMode").getAsString();
+        }
+        record.lastJoin = getLong(obj, "lastJoin");
+        record.lastLeave = getLong(obj, "lastLeave");
+        return record;
+    }
+
+    private static double getDouble(JsonObject obj, String key) {
+        try {
+            return obj.has(key) ? obj.get(key).getAsDouble() : 0.0;
+        } catch (Exception e) {
+            return 0.0;
+        }
+    }
+
+    private static long getLong(JsonObject obj, String key) {
+        try {
+            return obj.has(key) ? obj.get(key).getAsLong() : 0L;
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    public FakePlayersSyncPayload.BotInfo toBotInfo(boolean online) {
+        return new FakePlayersSyncPayload.BotInfo(name, online, x, y, z, dimension,
+                yaw, pitch, gameMode, lastJoin, lastLeave);
+    }
+}

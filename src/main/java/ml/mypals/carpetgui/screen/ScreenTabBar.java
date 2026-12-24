@@ -2,7 +2,9 @@ package ml.mypals.carpetgui.screen;
 
 import ml.mypals.carpetgui.ui.theme.UITheme;
 import ml.mypals.carpetgui.network.client.CarpetGUIClientPacketHandler;
+import ml.mypals.carpetgui.network.client.RequestFakePlayersPayload;
 import ml.mypals.carpetgui.network.client.RequestRuleStackPayload;
+import ml.mypals.carpetgui.screen.fakePlayer.FakePlayerScreen;
 import ml.mypals.carpetgui.screen.ruleGroup.RuleGroupScreen;
 import ml.mypals.carpetgui.screen.ruleStack.RuleStackScreen;
 import ml.mypals.carpetgui.ui.component.LabelComponent;
@@ -73,6 +75,10 @@ public class ScreenTabBar {
             break;
          case 2:
             Minecraft.getInstance().setScreenAndShow(new RuleGroupScreen());
+            break;
+         case 3:
+            Minecraft.getInstance().setScreenAndShow(new FakePlayerScreen());
+            CarpetGUIClientPacketHandler.send(new RequestFakePlayersPayload());
       }
 
    }
@@ -80,7 +86,8 @@ public class ScreenTabBar {
    public static enum Tab {
       RULES(0, "gui.tab.rules"),
       STACK(1, "gui.tab.stack"),
-      GROUPS(2, "gui.tab.groups");
+      GROUPS(2, "gui.tab.groups"),
+      BOTS(3, "gui.tab.bots");
 
       public final int index;
       public final String key;
@@ -91,7 +98,7 @@ public class ScreenTabBar {
       }
 
       private static Tab[] $values() {
-         return new Tab[]{RULES, STACK, GROUPS};
+         return new Tab[]{RULES, STACK, GROUPS, BOTS};
       }
    }
 }
