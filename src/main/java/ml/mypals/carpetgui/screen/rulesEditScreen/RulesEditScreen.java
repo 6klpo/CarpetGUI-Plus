@@ -847,11 +847,6 @@ public class RulesEditScreen extends BaseOwoScreen<FlowLayout> {
       // search box never lost focus first. (onClose is not used for this:
       // it can show the save dialog and keep the screen open.)
       this.commitSearchHistory();
-      super.removed();
-   }
-
-   @Override
-   public void removed() {
       RuleWidget.closeActiveDropdown();
       super.removed();
    }
