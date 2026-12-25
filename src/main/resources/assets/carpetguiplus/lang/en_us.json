@@ -247,5 +247,9 @@
   "gui.bots.stop_all_group": "Stop all actions",
   "gui.bots.notice.care_saved": "Care toggle saved",
   "gui.bots.notice.auto_join_saved": "Auto-join setting saved",
-  "gui.bots.notice.group_stopped": "Stopped all actions of %s bot(s)"
+  "gui.bots.notice.group_stopped": "Stopped all actions of %s bot(s)",
+  "gui.bots.care.restock.tip": "Auto restock: when the bot holds fewer than 8 blocks, refill the stack from its inventory",
+  "gui.bots.care.tool_protect.tip": "Tool protection: when the held tool has under 10 durability left, stow it in the inventory before it breaks",
+  "gui.bots.care.tool_replace.tip": "Auto tool replace: when the held tool breaks or vanishes, equip another of the same kind from the inventory",
+  "gui.bots.auto_join.tip": "Auto-join: this bot comes online automatically when the world/server loads (off by default)"
 }

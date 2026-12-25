@@ -1620,13 +1620,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         this.inventoryContent.child(sectionLabel("gui.bots.care"));
         int buttonW = Math.max(30, Math.min(160, (availWidth() - 3) / 2));
         List<FlowLayout> buttons = new ArrayList<>();
-        buttons.add(toggleBtn("gui.bots.care.restock", (flags & 1) != 0, buttonW,
+        buttons.add(careToggleBtn("gui.bots.care.restock", (flags & 1) != 0, buttonW,
                 () -> sendAction(botName, FakePlayerActionPayload.ACTION_SET_CARE, 0, (flags & 1) == 0)));
-        buttons.add(toggleBtn("gui.bots.care.tool_protect", (flags & 2) != 0, buttonW,
+        buttons.add(careToggleBtn("gui.bots.care.tool_protect", (flags & 2) != 0, buttonW,
                 () -> sendAction(botName, FakePlayerActionPayload.ACTION_SET_CARE, 1, (flags & 2) == 0)));
-        buttons.add(toggleBtn("gui.bots.care.tool_replace", (flags & 4) != 0, buttonW,
+        buttons.add(careToggleBtn("gui.bots.care.tool_replace", (flags & 4) != 0, buttonW,
                 () -> sendAction(botName, FakePlayerActionPayload.ACTION_SET_CARE, 2, (flags & 4) == 0)));
-        buttons.add(toggleBtn("gui.bots.auto_join", autoJoin, buttonW,
+        buttons.add(careToggleBtn("gui.bots.auto_join", autoJoin, buttonW,
                 () -> sendAction(botName, FakePlayerActionPayload.ACTION_SET_AUTO_JOIN, 0, !autoJoin)));
         for (int i = 0; i < buttons.size(); i += 2) {
             FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
@@ -1730,6 +1730,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
 
     private FlowLayout actionBtn(String key, int buttonW, Runnable action) {
         return fixedBtn(Component.translatable(key), buttonW, 15, UITheme.TEXT_PRIMARY, action);
+    }
+
+    /** Care/auto-join toggle: plain-language name + hover tip stating the trigger. */
+    private FlowLayout careToggleBtn(String key, boolean on, int buttonW, Runnable action) {
+        FlowLayout button = toggleBtn(key, on, buttonW, action);
+        button.carpetGUI$tooltip(Component.translatable(key + ".tip"));
+        return button;
     }
 
     private FlowLayout toggleBtn(String key, boolean on, int buttonW, Runnable action) {
