@@ -14,18 +14,19 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import org.jetbrains.annotations.NotNull;
 
-public record FakePlayersSyncPayload(List<BotInfo> bots, List<GroupInfo> groups, String noticeKey, String noticeArg) implements CustomPacketPayload {
+public record FakePlayersSyncPayload(List<BotInfo> bots, List<GroupInfo> groups, List<String> dimensions, String noticeKey, String noticeArg) implements CustomPacketPayload {
 
     public static final Type<FakePlayersSyncPayload> ID = new Type<>(PacketIDs.FAKE_PLAYERS_SYNC_ID);
     public static final StreamCodec<FriendlyByteBuf, FakePlayersSyncPayload> CODEC = StreamCodec.ofMember(FakePlayersSyncPayload::write, FakePlayersSyncPayload::new);
 
     public FakePlayersSyncPayload(FriendlyByteBuf buf) {
-        this(buf.readList(BotInfo::read), buf.readList(GroupInfo::read), buf.readUtf(), buf.readUtf());
+        this(buf.readList(BotInfo::read), buf.readList(GroupInfo::read), buf.readList(b -> b.readUtf()), buf.readUtf(), buf.readUtf());
     }
 
     public void write(FriendlyByteBuf buf) {
         buf.writeCollection(bots, (b, bot) -> bot.write(b));
         buf.writeCollection(groups, (b, group) -> group.write(b));
+        buf.writeCollection(dimensions == null ? List.of() : dimensions, (b, dim) -> b.writeUtf(dim));
         buf.writeUtf(noticeKey);
         buf.writeUtf(noticeArg);
     }
@@ -36,16 +37,17 @@ public record FakePlayersSyncPayload(List<BotInfo> bots, List<GroupInfo> groups,
 /*import net.fabricmc.fabric.api.networking.v1.FabricPacket;
 import net.fabricmc.fabric.api.networking.v1.PacketType;
 
-public record FakePlayersSyncPayload(List<BotInfo> bots, List<GroupInfo> groups, String noticeKey, String noticeArg) implements FabricPacket {
+public record FakePlayersSyncPayload(List<BotInfo> bots, List<GroupInfo> groups, List<String> dimensions, String noticeKey, String noticeArg) implements FabricPacket {
 
     public static final PacketType<FakePlayersSyncPayload> ID = PacketType.create(
             PacketIDs.FAKE_PLAYERS_SYNC_ID,
-            buf -> new FakePlayersSyncPayload(buf.readList(BotInfo::read), buf.readList(GroupInfo::read), buf.readUtf(), buf.readUtf())
+            buf -> new FakePlayersSyncPayload(buf.readList(BotInfo::read), buf.readList(GroupInfo::read), buf.readList(b -> b.readUtf()), buf.readUtf(), buf.readUtf())
     );
 
     public void write(FriendlyByteBuf buf) {
         buf.writeCollection(bots, (b, bot) -> bot.write(b));
         buf.writeCollection(groups, (b, group) -> group.write(b));
+        buf.writeCollection(dimensions == null ? List.of() : dimensions, (b, dim) -> b.writeUtf(dim));
         buf.writeUtf(noticeKey);
         buf.writeUtf(noticeArg);
     }
@@ -55,18 +57,19 @@ public record FakePlayersSyncPayload(List<BotInfo> bots, List<GroupInfo> groups,
 *///?} else {
 /*import net.minecraft.resources.Identifier;
 
-public record FakePlayersSyncPayload(List<BotInfo> bots, List<GroupInfo> groups, String noticeKey, String noticeArg) {
+public record FakePlayersSyncPayload(List<BotInfo> bots, List<GroupInfo> groups, List<String> dimensions, String noticeKey, String noticeArg) {
     public static final Identifier ID = PacketIDs.FAKE_PLAYERS_SYNC_ID;
 
     public void write(FriendlyByteBuf buf) {
         buf.writeCollection(bots, (b, bot) -> bot.write(b));
         buf.writeCollection(groups, (b, group) -> group.write(b));
+        buf.writeCollection(dimensions == null ? List.of() : dimensions, (b, dim) -> b.writeUtf(dim));
         buf.writeUtf(noticeKey);
         buf.writeUtf(noticeArg);
     }
 
     public static FakePlayersSyncPayload read(FriendlyByteBuf buf) {
-        return new FakePlayersSyncPayload(buf.readList(BotInfo::read), buf.readList(GroupInfo::read), buf.readUtf(), buf.readUtf());
+        return new FakePlayersSyncPayload(buf.readList(BotInfo::read), buf.readList(GroupInfo::read), buf.readList(b -> b.readUtf()), buf.readUtf(), buf.readUtf());
     }
 *///?}
 

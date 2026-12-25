@@ -66,6 +66,9 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     // Stop every action of every online bot in one group: name = group id
     // ("" = single/manual bots).
     public static final int ACTION_STOP_ALL_GROUP = 20;
+    // Remote summon: name = bot name ("" = auto botN), text =
+    // "x,y,z,yaw,pitch,dimension" (dimension: current/overworld/nether/end).
+    public static final int ACTION_REMOTE_SPAWN = 21;
 
     public static final Type<FakePlayerActionPayload> ID = new Type<>(PacketIDs.FAKE_PLAYER_ACTION_ID);
     public static final StreamCodec<FriendlyByteBuf, FakePlayerActionPayload> CODEC
@@ -161,6 +164,9 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     // Stop every action of every online bot in one group: name = group id
     // ("" = single/manual bots).
     public static final int ACTION_STOP_ALL_GROUP = 20;
+    // Remote summon: name = bot name ("" = auto botN), text =
+    // "x,y,z,yaw,pitch,dimension" (dimension: current/overworld/nether/end).
+    public static final int ACTION_REMOTE_SPAWN = 21;
 
     public static final PacketType<FakePlayerActionPayload> ID = PacketType.create(
             PacketIDs.FAKE_PLAYER_ACTION_ID,
@@ -253,6 +259,9 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     // Stop every action of every online bot in one group: name = group id
     // ("" = single/manual bots).
     public static final int ACTION_STOP_ALL_GROUP = 20;
+    // Remote summon: name = bot name ("" = auto botN), text =
+    // "x,y,z,yaw,pitch,dimension" (dimension: current/overworld/nether/end).
+    public static final int ACTION_REMOTE_SPAWN = 21;
 
     public static final Identifier ID = PacketIDs.FAKE_PLAYER_ACTION_ID;
 

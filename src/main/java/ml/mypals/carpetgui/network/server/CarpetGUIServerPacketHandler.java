@@ -60,10 +60,10 @@ public class CarpetGUIServerPacketHandler {
       server.execute(() -> {
          FakePlayerManager manager = CarpetGUI.getFakePlayerManager(server);
          if (!manager.isAllowed(player)) {
-            sendFakePlayers(player, new FakePlayersSyncPayload(List.of(), List.of(), "gui.bots.notice.no_permission", ""));
+            sendFakePlayers(player, new FakePlayersSyncPayload(List.of(), List.of(), List.of(), "gui.bots.notice.no_permission", ""));
             return;
          }
-         sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), "", ""));
+         sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), manager.listDimensions(), "", ""));
       });
    }
 
@@ -72,14 +72,14 @@ public class CarpetGUIServerPacketHandler {
          FakePlayerManager manager = CarpetGUI.getFakePlayerManager(server);
          String name = payload.name() == null ? "" : payload.name().trim();
          if (!manager.isAllowed(player)) {
-            sendFakePlayers(player, new FakePlayersSyncPayload(List.of(), List.of(), "gui.bots.notice.no_permission", ""));
+            sendFakePlayers(player, new FakePlayersSyncPayload(List.of(), List.of(), List.of(), "gui.bots.notice.no_permission", ""));
             return;
          }
          switch (payload.action()) {
             case FakePlayerActionPayload.ACTION_SPAWN -> {
                manager.returnCursorIfOtherBot(player, name);
                String notice = manager.spawn(player, name);
-               sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), notice, name));
+               sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), manager.listDimensions(), notice, name));
                sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
                // The bot may only become visible in the player list a few
                // ticks after the spawn command returns; re-sync shortly
@@ -92,13 +92,13 @@ public class CarpetGUIServerPacketHandler {
                // its source slot still exists.
                manager.returnCursor(player);
                String notice = manager.kill(name);
-               sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), notice, name));
+               sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), manager.listDimensions(), notice, name));
                sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
                scheduleResync(server, player, manager, name);
             }
             case FakePlayerActionPayload.ACTION_DELETE_RECORD -> {
                String notice = manager.deleteRecord(name);
-               sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), notice, name));
+               sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), manager.listDimensions(), notice, name));
                scheduleResync(server, player, manager, name);
             }
             case FakePlayerActionPayload.ACTION_INVENTORY -> {
@@ -139,7 +139,7 @@ public class CarpetGUIServerPacketHandler {
             case FakePlayerActionPayload.ACTION_BATCH_SPAWN -> {
                FakePlayerManager.BatchResult result = manager.batchSpawn(player, name);
                sendFakePlayers(player, new FakePlayersSyncPayload(
-                       manager.listBots(), manager.listGroups(), result.noticeKey(), result.noticeArg()));
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), result.noticeKey(), result.noticeArg()));
                // Staggered joins can take ~2s for a full batch; the
                // client's 250ms poll covers the tail.
                scheduleResync(server, player, manager, "", 1, 5, 15);
@@ -149,55 +149,66 @@ public class CarpetGUIServerPacketHandler {
                // clamps to 1-20 and auto-generates the names).
                FakePlayerManager.BatchResult result = manager.batchSpawnAuto(player, payload.slot());
                sendFakePlayers(player, new FakePlayersSyncPayload(
-                       manager.listBots(), manager.listGroups(), result.noticeKey(), result.noticeArg()));
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), result.noticeKey(), result.noticeArg()));
                scheduleResync(server, player, manager, "", 1, 5, 15);
             }
             case FakePlayerActionPayload.ACTION_SPAWN_ALL -> {
                // name = group id ("" = single/manual bots).
                FakePlayerManager.BatchResult result = manager.spawnAll(player, name);
                sendFakePlayers(player, new FakePlayersSyncPayload(
-                       manager.listBots(), manager.listGroups(), result.noticeKey(), result.noticeArg()));
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), result.noticeKey(), result.noticeArg()));
                scheduleResync(server, player, manager, "", 1, 5, 15);
             }
             case FakePlayerActionPayload.ACTION_KILL_ALL -> {
                manager.returnCursor(player);
                FakePlayerManager.BatchResult result = manager.killAll(name);
                sendFakePlayers(player, new FakePlayersSyncPayload(
-                       manager.listBots(), manager.listGroups(), result.noticeKey(), result.noticeArg()));
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), result.noticeKey(), result.noticeArg()));
                scheduleResync(server, player, manager, "", 1, 5, 15);
             }
             case FakePlayerActionPayload.ACTION_SET_BOT_REMARK -> {
                String notice = manager.setBotRemark(name, payload.text());
                sendFakePlayers(player, new FakePlayersSyncPayload(
-                       manager.listBots(), manager.listGroups(), notice, name));
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), notice, name));
             }
             case FakePlayerActionPayload.ACTION_SET_GROUP_REMARK -> {
                String notice = manager.setGroupRemark(name, payload.text());
                sendFakePlayers(player, new FakePlayersSyncPayload(
-                       manager.listBots(), manager.listGroups(), notice, name));
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), notice, name));
             }
             case FakePlayerActionPayload.ACTION_DELETE_GROUP -> {
                manager.returnCursor(player);
                FakePlayerManager.BatchResult result = manager.deleteGroup(name);
                sendFakePlayers(player, new FakePlayersSyncPayload(
-                       manager.listBots(), manager.listGroups(), result.noticeKey(), result.noticeArg()));
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), result.noticeKey(), result.noticeArg()));
                scheduleResync(server, player, manager, "", 1, 5, 15);
             }
             case FakePlayerActionPayload.ACTION_SET_CARE -> {
                String notice = manager.setCare(name, payload.slot(), payload.half());
                sendFakePlayers(player, new FakePlayersSyncPayload(
-                       manager.listBots(), manager.listGroups(), notice, name));
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), notice, name));
             }
             case FakePlayerActionPayload.ACTION_SET_AUTO_JOIN -> {
                String notice = manager.setAutoJoin(name, payload.half());
                sendFakePlayers(player, new FakePlayersSyncPayload(
-                       manager.listBots(), manager.listGroups(), notice, name));
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), notice, name));
             }
             case FakePlayerActionPayload.ACTION_STOP_ALL_GROUP -> {
                FakePlayerManager.BatchResult result = manager.stopAllGroup(name);
                sendFakePlayers(player, new FakePlayersSyncPayload(
-                       manager.listBots(), manager.listGroups(), result.noticeKey(), result.noticeArg()));
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), result.noticeKey(), result.noticeArg()));
                scheduleResync(server, player, manager, "", 1, 5, 15);
+            }
+            case FakePlayerActionPayload.ACTION_REMOTE_SPAWN -> {
+               String notice = manager.remoteSpawn(player, name, payload.text());
+               String spawned = manager.lastRemoteSpawnName;
+               sendFakePlayers(player, new FakePlayersSyncPayload(
+                       manager.listBots(), manager.listGroups(), manager.listDimensions(), notice,
+                       spawned.isEmpty() ? name : spawned));
+               if (!spawned.isEmpty()) {
+                  sendFakePlayerInventory(player, manager.inventoryPayload(player, spawned, ""));
+                  scheduleResync(server, player, manager, spawned);
+               }
             }
             case FakePlayerActionPayload.ACTION_RETURN_CURSOR -> {
                manager.returnCursor(player);
@@ -206,7 +217,7 @@ public class CarpetGUIServerPacketHandler {
                }
             }
             default -> sendFakePlayers(player,
-                    new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), "gui.bots.notice.unknown_action", name));
+                    new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), manager.listDimensions(), "gui.bots.notice.unknown_action", name));
          }
       });
    }
@@ -235,7 +246,7 @@ public class CarpetGUIServerPacketHandler {
                   if (player.connection == null || !manager.isAllowed(player)) {
                      return;
                   }
-                  sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), "", ""));
+                  sendFakePlayers(player, new FakePlayersSyncPayload(manager.listBots(), manager.listGroups(), manager.listDimensions(), "", ""));
                   if (name != null && !name.isEmpty()) {
                      sendFakePlayerInventory(player, manager.inventoryPayload(player, name, ""));
                   }

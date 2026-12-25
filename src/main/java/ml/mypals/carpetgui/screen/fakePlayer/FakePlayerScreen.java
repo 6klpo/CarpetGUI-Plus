@@ -145,6 +145,13 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     private int lastBatchCount = 5;
     private OverlayContainer<FlowLayout> batchOverlay;
     private TextBoxComponent batchCountBox;
+    private OverlayContainer<FlowLayout> remoteOverlay;
+    /** Remote-summon fields: name, x, y, z, yaw, pitch. */
+    private final TextBoxComponent[] remoteBoxes = new TextBoxComponent[6];
+    private String remoteDimension = "current";
+    /** Dimension ids sent by the server (vanilla three + modded). */
+    private List<String> serverDimensions = List.of();
+    private LabelComponent remoteErrorLabel;
     private LabelComponent batchPreviewLabel;
     // Responsive layout state, recomputed from the shared ScreenUtils
     // breakpoints. Fixed pixel widths are baked into the panels at build
@@ -156,7 +163,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
     /** Notice bar pinned above the columns/tabs (fixed height: no jump). */
     private static final int NOTICE_BAR_HEIGHT = 16;
     /** Header controls under each column title: 18 + 4 + 16 + 4 + 16. */
-    private static final int COLUMN_CONTROLS_HEIGHT = 58;
+    private static final int COLUMN_CONTROLS_HEIGHT = 78;
     private double pendingSingleScroll = -1;
     private double pendingBatchScroll = -1;
     private double pendingInventoryScroll = -1;
@@ -724,6 +731,8 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 () -> spawnAllGroup(""),
                 Component.translatable("gui.bots.kill_all"), UITheme.DANGER,
                 () -> killAllGroup("")));
+        box.child(fixedBtn(Component.translatable("gui.bots.remote_summon"),
+                inner, 16, UITheme.MODIFIED_GOLD, this::openRemotePopup));
         return box;
     }
 
@@ -758,6 +767,8 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         refreshRow.child(fixedBtn(Component.translatable("gui.bots.refresh"),
                 inner, 16, UITheme.TEXT_PRIMARY, this::scheduleRefresh));
         box.child(refreshRow);
+        box.child(fixedBtn(Component.translatable("gui.bots.remote_summon"),
+                inner, 16, UITheme.MODIFIED_GOLD, this::openRemotePopup));
         return box;
     }
 
@@ -1924,6 +1935,9 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         List<FakePlayersSyncPayload.GroupInfo> previousGroups = this.groups;
         this.bots = new ArrayList<>(payload.bots());
         this.groups = new ArrayList<>(payload.groups());
+        if (payload.dimensions() != null && !payload.dimensions().isEmpty()) {
+            this.serverDimensions = new ArrayList<>(payload.dimensions());
+        }
         // Confirm optimistic states against the authoritative list.
         boolean pendingChanged = false;
         for (FakePlayersSyncPayload.BotInfo bot : this.bots) {
@@ -2121,6 +2135,180 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             if (focusHandler != null) {
                 focusHandler.focus(this.batchCountBox, UIComponent.FocusSource.MOUSE_CLICK);
             }
+        }
+    }
+
+
+    // ----------------------------------------------------- remote summon
+
+    /**
+     * Remote summon popup (beta.11): name (empty = auto), coordinates,
+     * yaw/pitch with facing presets （北/南/东/西，平视/抬头/低头） and
+     * dimension presets （当前维度/主世界/下界/末地）. Values stay editable
+     * after picking a preset; the server re-validates everything.
+     */
+    private void openRemotePopup() {
+        hideRemotePopup();
+        int dialogW = Math.max(200, Math.min(320, windowWidth() - 16));
+        int inner = dialogW - 16;
+        FlowLayout dialog = UIContainers.verticalFlow(Sizing.fixed(dialogW), Sizing.content());
+        dialog.surface(UITheme.dialog())
+                .alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+        dialog.padding(Insets.of(8));
+        dialog.gap(5);
+        dialog.child(truncatedLabel(
+                Component.translatable("gui.bots.remote_summon").getString(),
+                inner, UITheme.TEXT_PRIMARY));
+
+        String[] defaults = {"", "0", "64", "0", "0", "0"};
+        if (Minecraft.getInstance().player != null) {
+            defaults[1] = String.format(java.util.Locale.ROOT, "%.1f", Minecraft.getInstance().player.getX());
+            defaults[2] = String.format(java.util.Locale.ROOT, "%.1f", Minecraft.getInstance().player.getY());
+            defaults[3] = String.format(java.util.Locale.ROOT, "%.1f", Minecraft.getInstance().player.getZ());
+            defaults[4] = String.format(java.util.Locale.ROOT, "%.0f", Minecraft.getInstance().player.getYRot());
+            defaults[5] = String.format(java.util.Locale.ROOT, "%.0f", Minecraft.getInstance().player.getXRot());
+        }
+        String[] labelKeys = {"gui.bots.remote_name", "gui.bots.remote_x", "gui.bots.remote_y",
+                "gui.bots.remote_z", "gui.bots.remote_yaw", "gui.bots.remote_pitch"};
+        for (int i = 0; i < 6; i++) {
+            FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+            row.gap(6);
+            row.verticalAlignment(VerticalAlignment.CENTER);
+            row.child(UIComponents.label(colored(
+                    Component.translatable(labelKeys[i]).getString(), UITheme.TEXT_PRIMARY)));
+            TextBoxComponent box = UIComponents.textBox(Sizing.fixed(Math.max(60, inner - 90)));
+            box.setMaxLength(i == 0 ? 16 : 16);
+            box.setValue(defaults[i]);
+            this.remoteBoxes[i] = box;
+            row.child(box);
+            dialog.child(row);
+        }
+
+        // Facing presets fill yaw; pitch presets fill pitch. Both remain
+        // manually editable afterwards.
+        dialog.child(presetRow(inner, new String[][]{
+                {"gui.bots.facing.north", "180"}, {"gui.bots.facing.south", "0"},
+                {"gui.bots.facing.east", "-90"}, {"gui.bots.facing.west", "90"}},
+                value -> this.remoteBoxes[4].setValue(value)));
+        dialog.child(presetRow(inner, new String[][]{
+                {"gui.bots.pitch.level", "0"}, {"gui.bots.pitch.up", "-45"},
+                {"gui.bots.pitch.down", "45"}},
+                value -> this.remoteBoxes[5].setValue(value)));
+        dialog.child(truncatedLabel(
+                Component.translatable("gui.bots.remote_dimension").getString(),
+                inner, UITheme.TEXT_SECONDARY));
+        // Dimension presets generated from the server-sent dimension
+        // list (default three without dimension mods), plus 当前维度.
+        List<String[]> dimOptions = new ArrayList<>();
+        dimOptions.add(new String[]{"gui.bots.dim.current", "current"});
+        List<String> dims = this.serverDimensions.isEmpty()
+                ? List.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end")
+                : this.serverDimensions;
+        for (String dim : dims) {
+            dimOptions.add(new String[]{dimensionLabelKey(dim), dim});
+        }
+        for (int i = 0; i < dimOptions.size(); i += 4) {
+            dialog.child(presetRow(inner,
+                    dimOptions.subList(i, Math.min(i + 4, dimOptions.size()))
+                            .toArray(new String[0][]),
+                    value -> {
+                        this.remoteDimension = value;
+                        openRemotePopupKeepValues();
+                    }, this.remoteDimension));
+        }
+
+        this.remoteErrorLabel = wrappingLabel(Component.empty(), UITheme.WARN_AMBER);
+        dialog.child(this.remoteErrorLabel);
+        FlowLayout buttons = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
+        buttons.gap(6);
+        int buttonW = Math.max(40, (inner - 6) / 2);
+        buttons.child(fixedBtn(Component.translatable("gui.bots.cancel"),
+                buttonW, 18, UITheme.TEXT_PRIMARY, this::hideRemotePopup));
+        buttons.child(fixedBtn(Component.translatable("gui.bots.remote_summon"),
+                buttonW, 18, UITheme.MODIFIED_GOLD, this::confirmRemoteSummon));
+        dialog.child(buttons);
+
+        this.remoteOverlay = UIContainers.<FlowLayout>overlay(dialog);
+        this.remoteOverlay.surface(Surface.flat(UITheme.BG_SCRIM));
+        this.remoteOverlay.closeOnClick(true);
+        FlowLayout root = (FlowLayout) this.uiAdapter.rootComponent;
+        root.child(root.children().size(), this.remoteOverlay);
+    }
+
+    /** Rebuild the popup (dimension highlight) keeping typed values. */
+    private void openRemotePopupKeepValues() {
+        String[] values = new String[6];
+        for (int i = 0; i < 6; i++) {
+            values[i] = this.remoteBoxes[i] == null ? "" : this.remoteBoxes[i].getValue();
+        }
+        openRemotePopup();
+        for (int i = 0; i < 6; i++) {
+            this.remoteBoxes[i].setValue(values[i]);
+        }
+    }
+
+    private FlowLayout presetRow(int inner, String[][] options,
+                                 java.util.function.Consumer<String> onPick) {
+        return presetRow(inner, options, onPick, null);
+    }
+
+    private FlowLayout presetRow(int inner, String[][] options,
+                                 java.util.function.Consumer<String> onPick, String selected) {
+        FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+        row.gap(3);
+        int buttonW = Math.max(30, (inner - 3 * (options.length - 1)) / options.length);
+        for (String[] option : options) {
+            String value = option[1];
+            row.child(fixedBtn(option[0].startsWith("gui.")
+                            ? Component.translatable(option[0]) : Component.literal(option[0]),
+                    buttonW, 15,
+                    value.equals(selected) ? UITheme.MODIFIED_GOLD : UITheme.TEXT_PRIMARY,
+                    value.equals(selected), () -> onPick.accept(value)));
+        }
+        return row;
+    }
+
+    /** Vanilla dimensions get translated names; modded ones show their id. */
+    private static String dimensionLabelKey(String dimension) {
+        return switch (dimension) {
+            case "minecraft:overworld" -> "gui.bots.dim.overworld";
+            case "minecraft:the_nether" -> "gui.bots.dim.nether";
+            case "minecraft:the_end" -> "gui.bots.dim.end";
+            default -> dimension;
+        };
+    }
+
+    private void hideRemotePopup() {
+        if (this.remoteOverlay != null && this.remoteOverlay.carpetGUI$parent() != null) {
+            this.remoteOverlay.carpetGUI$parent().removeChild(this.remoteOverlay);
+        }
+        this.remoteOverlay = null;
+        this.remoteErrorLabel = null;
+    }
+
+    private void confirmRemoteSummon() {
+        String name = this.remoteBoxes[0].getValue().trim();
+        String[] nums = new String[5];
+        try {
+            for (int i = 0; i < 5; i++) {
+                double value = Double.parseDouble(this.remoteBoxes[i + 1].getValue().trim());
+                if (!Double.isFinite(value)) {
+                    throw new NumberFormatException();
+                }
+                nums[i] = String.valueOf(value);
+            }
+        } catch (NumberFormatException e) {
+            if (this.remoteErrorLabel != null) {
+                this.remoteErrorLabel.text(Component.translatable("gui.bots.notice.remote_invalid"));
+            }
+            return;
+        }
+        String spec = String.join(",", nums) + "," + this.remoteDimension;
+        hideRemotePopup();
+        if (Minecraft.getInstance().getConnection() != null) {
+            CarpetGUIClientPacketHandler.send(new FakePlayerActionPayload(
+                    name, FakePlayerActionPayload.ACTION_REMOTE_SPAWN, 0, false, spec));
+            scheduleRefresh();
         }
     }
 

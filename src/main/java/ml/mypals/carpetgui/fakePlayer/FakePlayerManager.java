@@ -319,6 +319,24 @@ public class FakePlayerManager {
         return bots;
     }
 
+    /**
+     * All dimension ids on this server (level keys), including ones added
+     * by dimension mods; vanilla-only servers yield the default three.
+     * Sent to the client so remote-summon presets generate dynamically.
+     */
+    public List<String> listDimensions() {
+        List<String> dims = new ArrayList<>();
+        for (net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> key : server.levelKeys()) {
+            //? if >=1.21.11 {
+            dims.add(key.identifier().toString());
+            //?} else {
+            /*dims.add(key.location().toString());
+            *///?}
+        }
+        dims.sort(String::compareTo);
+        return dims;
+    }
+
     /** Groups in creation order (name tie-break), for the sync payload. */
     public List<FakePlayersSyncPayload.GroupInfo> listGroups() {
         List<FakePlayersSyncPayload.GroupInfo> out = new ArrayList<>();
@@ -494,6 +512,106 @@ public class FakePlayerManager {
         // real outcome a moment later, and a genuinely failed spawn (e.g.
         // commandPlayer rule off) simply stays offline in the list.
         return findOnlineBot(name) != null
+                ? "gui.bots.notice.spawned"
+                : "gui.bots.notice.spawn_pending";
+    }
+
+
+    /**
+     * Remote summon at explicit coordinates/facing (beta.11). Server
+     * validates everything: name (empty = auto botN), finite coordinates
+     * within world bounds, pitch clamped, dimension from a fixed set
+     * ("current" = requester's dimension). Permission/LAN-owner check is
+     * done by the packet handler via isAllowed, same as every action.
+     * Returns notice key; the spawned name goes in the notice argument
+     * via {@link #lastRemoteSpawnName}.
+     */
+    public String lastRemoteSpawnName = "";
+
+    public String remoteSpawn(ServerPlayer requester, String name, String spec) {
+        lastRemoteSpawnName = "";
+        String[] parts = spec == null ? new String[0] : spec.split(",", -1);
+        if (parts.length != 6) {
+            return "gui.bots.notice.remote_invalid";
+        }
+        double x, y, z, yaw, pitch;
+        try {
+            x = Double.parseDouble(parts[0].trim());
+            y = Double.parseDouble(parts[1].trim());
+            z = Double.parseDouble(parts[2].trim());
+            yaw = Double.parseDouble(parts[3].trim());
+            pitch = Double.parseDouble(parts[4].trim());
+        } catch (NumberFormatException e) {
+            return "gui.bots.notice.remote_invalid";
+        }
+        if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)
+                || !Double.isFinite(yaw) || !Double.isFinite(pitch)
+                || Math.abs(x) > 30000000 || Math.abs(z) > 30000000
+                || y < -2048 || y > 2048) {
+            return "gui.bots.notice.remote_invalid";
+        }
+        pitch = Math.max(-90, Math.min(90, pitch));
+        yaw = ((yaw + 180) % 360 + 360) % 360 - 180;
+        String requested = parts[5].trim();
+        String dimension;
+        if (requested.equals("current")) {
+            FakePlayerRecord spot = new FakePlayerRecord("spot");
+            updateFromPlayer(spot, requester);
+            dimension = spot.dimension;
+        } else if (listDimensions().contains(requested)) {
+            // Only dimensions that actually exist on this server
+            // (vanilla three plus any dimension-mod additions).
+            dimension = requested;
+        } else {
+            dimension = null;
+        }
+        if (dimension == null) {
+            return "gui.bots.notice.remote_invalid";
+        }
+        String botName = name == null ? "" : name.trim();
+        if (botName.isEmpty()) {
+            Set<String> taken = new HashSet<>();
+            long next = 1;
+            for (String recorded : records.keySet()) {
+                taken.add(recorded.toLowerCase(Locale.ROOT));
+                next = Math.max(next, botNumber(recorded) + 1);
+            }
+            for (ServerPlayer online : server.getPlayerList().getPlayers()) {
+                taken.add(online.getName().getString().toLowerCase(Locale.ROOT));
+                next = Math.max(next, botNumber(online.getName().getString()) + 1);
+            }
+            do {
+                botName = "bot" + next++;
+            } while (taken.contains(botName) || botName.length() > 16);
+        }
+        if (!isValidName(botName)) {
+            return "gui.bots.notice.invalid_name";
+        }
+        ServerPlayer existing = findOnline(botName);
+        if (existing != null) {
+            return isFakePlayer(existing)
+                    ? "gui.bots.notice.already_online"
+                    : "gui.bots.notice.name_taken";
+        }
+        FakePlayerRecord record = findRecordIgnoreCase(botName);
+        if (record == null) {
+            record = new FakePlayerRecord(botName);
+            records.put(botName, record);
+        }
+        botName = record.name;
+        record.x = x;
+        record.y = y;
+        record.z = z;
+        record.yaw = (float) yaw;
+        record.pitch = (float) pitch;
+        record.dimension = dimension;
+        save();
+        lastRemoteSpawnName = botName;
+        execute(String.format(Locale.ROOT,
+                "player %s spawn at %.3f %.3f %.3f facing %.2f %.2f in %s in %s",
+                botName, x, y, z, yaw, pitch, dimension, safeGameMode(record.gameMode)));
+        actionStates.remove(botName);
+        return findOnlineBot(botName) != null
                 ? "gui.bots.notice.spawned"
                 : "gui.bots.notice.spawn_pending";
     }
