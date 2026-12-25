@@ -267,5 +267,8 @@
   "gui.bots.pitch.level": "平视",
   "gui.bots.pitch.up": "抬头",
   "gui.bots.pitch.down": "低头",
-  "gui.bots.notice.remote_invalid": "坐标或视角不合法"
+  "gui.bots.notice.remote_invalid": "坐标或视角不合法",
+  "gui.bots.pitch.sky": "仰视",
+  "gui.bots.pitch.ground": "俯视",
+  "gui.bots.remote_use_mine": "用我的位置视角"
 }

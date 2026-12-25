@@ -2192,8 +2192,21 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 value -> this.remoteBoxes[4].setValue(value)));
         dialog.child(presetRow(inner, new String[][]{
                 {"gui.bots.pitch.level", "0"}, {"gui.bots.pitch.up", "-45"},
-                {"gui.bots.pitch.down", "45"}},
+                {"gui.bots.pitch.down", "45"}, {"gui.bots.pitch.sky", "-90"},
+                {"gui.bots.pitch.ground", "90"}},
                 value -> this.remoteBoxes[5].setValue(value)));
+        dialog.child(fixedBtn(Component.translatable("gui.bots.remote_use_mine"),
+                inner, 16, UITheme.TEXT_PRIMARY, () -> {
+                    if (Minecraft.getInstance().player == null) {
+                        return;
+                    }
+                    var player = Minecraft.getInstance().player;
+                    this.remoteBoxes[1].setValue(String.valueOf(player.getX()));
+                    this.remoteBoxes[2].setValue(String.valueOf(player.getY()));
+                    this.remoteBoxes[3].setValue(String.valueOf(player.getZ()));
+                    this.remoteBoxes[4].setValue(String.valueOf(player.getYRot()));
+                    this.remoteBoxes[5].setValue(String.valueOf(player.getXRot()));
+                }));
         dialog.child(truncatedLabel(
                 Component.translatable("gui.bots.remote_dimension").getString(),
                 inner, UITheme.TEXT_SECONDARY));

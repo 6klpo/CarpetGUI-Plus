@@ -267,5 +267,8 @@
   "gui.bots.pitch.level": "Level",
   "gui.bots.pitch.up": "Look up",
   "gui.bots.pitch.down": "Look down",
-  "gui.bots.notice.remote_invalid": "Invalid coordinates or facing"
+  "gui.bots.notice.remote_invalid": "Invalid coordinates or facing",
+  "gui.bots.pitch.sky": "Sky",
+  "gui.bots.pitch.ground": "Ground",
+  "gui.bots.remote_use_mine": "Use my position & facing"
 }
