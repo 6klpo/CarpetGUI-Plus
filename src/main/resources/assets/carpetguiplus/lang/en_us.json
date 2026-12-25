@@ -246,5 +246,6 @@
   "gui.bots.stop_all_group": "Stop all actions",
   "gui.bots.notice.care_saved": "Care toggle saved",
   "gui.bots.notice.auto_join_saved": "Auto-join setting saved",
-  "gui.bots.notice.group_stopped": "Stopped all actions of %s bot(s)"
+  "gui.bots.notice.group_stopped": "Stopped all actions of %s bot(s)",
+  "gui.rulestack.btn.pop.tip": "Pending view: checks scope the undo; unchecked = undo all"
 }

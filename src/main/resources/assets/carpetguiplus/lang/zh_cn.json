@@ -246,5 +246,6 @@
   "gui.bots.stop_all_group": "停止全部动作",
   "gui.bots.notice.care_saved": "护理开关已保存",
   "gui.bots.notice.auto_join_saved": "自动上线设置已保存",
-  "gui.bots.notice.group_stopped": "已停止 %s 个假人的全部动作"
+  "gui.bots.notice.group_stopped": "已停止 %s 个假人的全部动作",
+  "gui.rulestack.btn.pop.tip": "未提交视图：勾选后只回退勾选的规则；未勾选则回退全部"
 }
