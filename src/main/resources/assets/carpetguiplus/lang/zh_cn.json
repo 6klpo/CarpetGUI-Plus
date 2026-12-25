@@ -138,7 +138,6 @@
   "commands.rulestack.undo.success": "已回退 %s 条规则：",
   "commands.rulestack.undo.not_found": "未提交的变更中找不到规则 %s",
   "gui.rulestack.undo_only_pending": "仅未提交的变更可单条回退",
-  "gui.rulestack.btn.pop.tip": "未提交视图：勾选后只回退勾选的规则；未勾选则回退全部",
   "gui.search.history": "搜索历史：",
   "gui.search.history.empty": "暂无",
   "gui.search.history.clear": "清空",
@@ -247,9 +246,5 @@
   "gui.bots.stop_all_group": "停止全部动作",
   "gui.bots.notice.care_saved": "护理开关已保存",
   "gui.bots.notice.auto_join_saved": "自动上线设置已保存",
-  "gui.bots.notice.group_stopped": "已停止 %s 个假人的全部动作",
-  "gui.bots.care.restock.tip": "自动补货：假人手里拿的方块少于 8 个时，自动从它背包里拿同种方块补满一整组",
-  "gui.bots.care.tool_protect.tip": "工具防损坏：假人手里的工具耐久只剩不到 10 点时，自动收回背包，不让它用坏",
-  "gui.bots.care.tool_replace.tip": "自动换工具：假人手里的工具用坏或没了时，自动从背包里拿一把同类的换上",
-  "gui.bots.auto_join.tip": "进存档自动上线：打开存档或服务器启动时，这个假人自动上线（默认关）"
+  "gui.bots.notice.group_stopped": "已停止 %s 个假人的全部动作"
 }
