@@ -238,5 +238,14 @@
   "gui.bots.notice.remark_saved": "Remark saved",
   "gui.bots.notice.group_not_found": "Group not found",
   "gui.bots.notice.group_deleted": "Deleted %s",
-  "gui.bots.notice.group_full": "Group limit reached (%s); delete a group first"
+  "gui.bots.notice.group_full": "Group limit reached (%s); delete a group first",
+  "gui.bots.care": "Care toggles",
+  "gui.bots.care.restock": "Auto restock",
+  "gui.bots.care.tool_protect": "Tool protection",
+  "gui.bots.care.tool_replace": "Auto tool replace",
+  "gui.bots.auto_join": "Auto-join on world load",
+  "gui.bots.stop_all_group": "Stop all actions",
+  "gui.bots.notice.care_saved": "Care toggle saved",
+  "gui.bots.notice.auto_join_saved": "Auto-join setting saved",
+  "gui.bots.notice.group_stopped": "Stopped all actions of %s bot(s)"
 }

@@ -87,7 +87,8 @@ public record FakePlayersSyncPayload(List<BotInfo> bots, List<GroupInfo> groups,
     // batch: summoned via batch summon; groupId says which 小组 it is in.
     public record BotInfo(String name, boolean online, double x, double y, double z,
                           String dimension, float yaw, float pitch, String gameMode,
-                          long lastJoin, long lastLeave, boolean batch, String groupId, String remark) {
+                          long lastJoin, long lastLeave, boolean batch, String groupId, String remark,
+                          int careFlags, boolean autoJoin) {
         public void write(FriendlyByteBuf buf) {
             buf.writeUtf(name);
             buf.writeBoolean(online);
@@ -103,12 +104,15 @@ public record FakePlayersSyncPayload(List<BotInfo> bots, List<GroupInfo> groups,
             buf.writeBoolean(batch);
             buf.writeUtf(groupId == null ? "" : groupId);
             buf.writeUtf(remark == null ? "" : remark);
+            buf.writeInt(careFlags);
+            buf.writeBoolean(autoJoin);
         }
 
         public static BotInfo read(FriendlyByteBuf buf) {
             return new BotInfo(buf.readUtf(), buf.readBoolean(), buf.readDouble(), buf.readDouble(),
                     buf.readDouble(), buf.readUtf(), buf.readFloat(), buf.readFloat(), buf.readUtf(),
-                    buf.readLong(), buf.readLong(), buf.readBoolean(), buf.readUtf(), buf.readUtf());
+                    buf.readLong(), buf.readLong(), buf.readBoolean(), buf.readUtf(), buf.readUtf(),
+                    buf.readInt(), buf.readBoolean());
         }
     }
 }

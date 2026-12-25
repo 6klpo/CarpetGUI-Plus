@@ -30,6 +30,17 @@ public class FakePlayerRecord {
     public String groupId = "";
     /** User remark, max 32 chars, "" = none. */
     public String remark = "";
+    /** Care toggles (beta.11), all default off, persisted per bot. */
+    public boolean careRestock;
+    public boolean careToolProtect;
+    public boolean careToolReplace;
+    /** Spawn automatically when the world/server loads (beta.11), default off. */
+    public boolean autoJoin;
+
+    /** Bitmask for the sync payload: 1=restock, 2=tool protect, 4=tool replace. */
+    public int careFlags() {
+        return (careRestock ? 1 : 0) | (careToolProtect ? 2 : 0) | (careToolReplace ? 4 : 0);
+    }
 
     public FakePlayerRecord(String name) {
         this.name = name;
@@ -50,6 +61,10 @@ public class FakePlayerRecord {
         obj.addProperty("batch", batch);
         obj.addProperty("groupId", groupId == null ? "" : groupId);
         obj.addProperty("remark", remark == null ? "" : remark);
+        obj.addProperty("careRestock", careRestock);
+        obj.addProperty("careToolProtect", careToolProtect);
+        obj.addProperty("careToolReplace", careToolReplace);
+        obj.addProperty("autoJoin", autoJoin);
         return obj;
     }
 
@@ -74,6 +89,10 @@ public class FakePlayerRecord {
         record.batch = getBoolean(obj, "batch");
         record.groupId = getString(obj, "groupId", "");
         record.remark = getString(obj, "remark", "");
+        record.careRestock = getBoolean(obj, "careRestock");
+        record.careToolProtect = getBoolean(obj, "careToolProtect");
+        record.careToolReplace = getBoolean(obj, "careToolReplace");
+        record.autoJoin = getBoolean(obj, "autoJoin");
         return record;
     }
 
@@ -114,6 +133,7 @@ public class FakePlayerRecord {
     public FakePlayersSyncPayload.BotInfo toBotInfo(boolean online) {
         return new FakePlayersSyncPayload.BotInfo(name, online, x, y, z, dimension,
                 yaw, pitch, gameMode, lastJoin, lastLeave, batch,
-                groupId == null ? "" : groupId, remark == null ? "" : remark);
+                groupId == null ? "" : groupId, remark == null ? "" : remark,
+                careFlags(), autoJoin);
     }
 }

@@ -1107,6 +1107,8 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 UITheme.TEXT_PRIMARY, width, () -> spawnAllGroup(gid));
         addRowButton(buttons, widths, Component.translatable("gui.bots.kill_all"),
                 UITheme.DANGER, width, () -> killAllGroup(gid));
+        addRowButton(buttons, widths, Component.translatable("gui.bots.stop_all_group"),
+                UITheme.DANGER, width, () -> stopAllGroup(gid));
         if (!"pending".equals(info.id())) {
             addRowButton(buttons, widths, Component.translatable("gui.bots.remark"),
                     UITheme.TEXT_PRIMARY, width, () -> openRemarkPopup(
@@ -1487,7 +1489,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             // Brand-new single summon: single group (an existing record
             // keeps its own group, handled by shownBots dedupe).
             this.optimisticBots.putIfAbsent(name, new FakePlayersSyncPayload.BotInfo(
-                    name, false, 0, 0, 0, "", 0, 0, "", 0, 0, false, "", ""));
+                    name, false, 0, 0, 0, "", 0, 0, "", 0, 0, false, "", "", 0, false));
         }
         rebuildList();
         sendAction(name, FakePlayerActionPayload.ACTION_SPAWN, 0, false);
@@ -1534,6 +1536,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
         this.inventoryContent.child(wrappingLabel(
                 Component.translatable("gui.bots.transfer_hint"), UITheme.TEXT_SECONDARY));
         buildBotRemarkEditor();
+        buildCareControls();
 
         if (!this.inventory.online()) {
             this.inventoryContent.child(wrappingLabel(
@@ -1600,6 +1603,47 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                             box.getValue().trim());
                 }));
         this.inventoryContent.child(row);
+    }
+
+
+    /**
+     * Care toggles + auto-join (beta.11), per bot, persisted server-side.
+     * Shown online or offline so auto-join can be set before summoning.
+     * State comes from the last sync; clicking sends the flip and the
+     * refresh burst confirms it.
+     */
+    private void buildCareControls() {
+        String botName = this.inventory.name();
+        FakePlayersSyncPayload.BotInfo bot = findBot(botName);
+        int flags = bot == null ? 0 : bot.careFlags();
+        boolean autoJoin = bot != null && bot.autoJoin();
+        this.inventoryContent.child(sectionLabel("gui.bots.care"));
+        int buttonW = Math.max(30, Math.min(160, (availWidth() - 3) / 2));
+        List<FlowLayout> buttons = new ArrayList<>();
+        buttons.add(toggleBtn("gui.bots.care.restock", (flags & 1) != 0, buttonW,
+                () -> sendAction(botName, FakePlayerActionPayload.ACTION_SET_CARE, 0, (flags & 1) == 0)));
+        buttons.add(toggleBtn("gui.bots.care.tool_protect", (flags & 2) != 0, buttonW,
+                () -> sendAction(botName, FakePlayerActionPayload.ACTION_SET_CARE, 1, (flags & 2) == 0)));
+        buttons.add(toggleBtn("gui.bots.care.tool_replace", (flags & 4) != 0, buttonW,
+                () -> sendAction(botName, FakePlayerActionPayload.ACTION_SET_CARE, 2, (flags & 4) == 0)));
+        buttons.add(toggleBtn("gui.bots.auto_join", autoJoin, buttonW,
+                () -> sendAction(botName, FakePlayerActionPayload.ACTION_SET_AUTO_JOIN, 0, !autoJoin)));
+        for (int i = 0; i < buttons.size(); i += 2) {
+            FlowLayout row = UIContainers.horizontalFlow(Sizing.fill(100), Sizing.fixed(16));
+            row.gap(3);
+            for (int j = i; j < Math.min(i + 2, buttons.size()); j++) {
+                row.child(buttons.get(j));
+            }
+            this.inventoryContent.child(row);
+        }
+    }
+
+    /** Stop every action of every online bot in one group. */
+    private void stopAllGroup(String groupId) {
+        this.attackContinuous = false;
+        this.useContinuous = false;
+        this.sneaking = false;
+        sendTextAction(groupId, FakePlayerActionPayload.ACTION_STOP_ALL_GROUP, "");
     }
 
     private void buildBatchButtons() {
@@ -1965,7 +2009,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
                 this.pendingSpawn.put(botName, this.tickCounter + 160);
                 if (this.bots.stream().noneMatch(bot -> bot.name().equals(botName))) {
                     this.optimisticBots.putIfAbsent(botName, new FakePlayersSyncPayload.BotInfo(
-                            botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true, "pending", ""));
+                            botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true, "pending", "", 0, false));
                 }
             }
             // Narrow: jump to the 批量 tab so the new 小组 is visible.
@@ -2169,7 +2213,7 @@ public class FakePlayerScreen extends BaseOwoScreen<FlowLayout> {
             this.pendingSpawn.put(botName, this.tickCounter + 160);
             if (this.bots.stream().noneMatch(bot -> bot.name().equals(botName))) {
                 this.optimisticBots.putIfAbsent(botName, new FakePlayersSyncPayload.BotInfo(
-                        botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true, "pending", ""));
+                        botName, false, 0, 0, 0, "", 0, 0, "", 0, 0, true, "pending", "", 0, false));
             }
         }
         hideBatchPopup();

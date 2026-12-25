@@ -183,6 +183,22 @@ public class CarpetGUIServerPacketHandler {
                        manager.listBots(), manager.listGroups(), result.noticeKey(), result.noticeArg()));
                scheduleResync(server, player, manager, "", 1, 5, 15);
             }
+            case FakePlayerActionPayload.ACTION_SET_CARE -> {
+               String notice = manager.setCare(name, payload.slot(), payload.half());
+               sendFakePlayers(player, new FakePlayersSyncPayload(
+                       manager.listBots(), manager.listGroups(), notice, name));
+            }
+            case FakePlayerActionPayload.ACTION_SET_AUTO_JOIN -> {
+               String notice = manager.setAutoJoin(name, payload.half());
+               sendFakePlayers(player, new FakePlayersSyncPayload(
+                       manager.listBots(), manager.listGroups(), notice, name));
+            }
+            case FakePlayerActionPayload.ACTION_STOP_ALL_GROUP -> {
+               FakePlayerManager.BatchResult result = manager.stopAllGroup(name);
+               sendFakePlayers(player, new FakePlayersSyncPayload(
+                       manager.listBots(), manager.listGroups(), result.noticeKey(), result.noticeArg()));
+               scheduleResync(server, player, manager, "", 1, 5, 15);
+            }
             case FakePlayerActionPayload.ACTION_RETURN_CURSOR -> {
                manager.returnCursor(player);
                if (!name.isEmpty()) {

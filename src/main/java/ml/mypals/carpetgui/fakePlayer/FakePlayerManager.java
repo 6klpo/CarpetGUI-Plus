@@ -9,6 +9,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -33,6 +34,7 @@ import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -82,6 +84,19 @@ public class FakePlayerManager {
     private final Map<UUID, CursorState> cursors = new HashMap<>();
     /** Continuous-action toggles we started via /player, per bot name. */
     private final Map<String, BotActionState> actionStates = new HashMap<>();
+    /**
+     * FIFO spawn queue (beta.11): batch summons enqueue here and one bot
+     * joins every ~250ms, so a 20-bot batch never lands in one tick and
+     * overlapping batches queue behind each other instead of bursting.
+     */
+    private final ArrayDeque<SpawnTask> spawnQueue = new ArrayDeque<>();
+    private boolean spawnQueueRunning = false;
+    /** Last main-hand item id per bot, to spot a broken/vanished tool. */
+    private final Map<String, String> lastMainHandItem = new HashMap<>();
+    private int careTickCounter = 0;
+
+    private record SpawnTask(ServerPlayer requester, String name) {
+    }
 
     // Sub-command codes for ACTION_BOT_COMMAND (slot field of the payload).
     public static final int CMD_ATTACK_ONCE = 0;
@@ -222,6 +237,7 @@ public class FakePlayerManager {
             return;
         }
         actionStates.remove(player.getName().getString());
+        lastMainHandItem.remove(player.getName().getString());
         FakePlayerRecord record = records.computeIfAbsent(player.getName().getString(), FakePlayerRecord::new);
         updateFromPlayer(record, player);
         record.lastLeave = System.currentTimeMillis();
@@ -458,6 +474,8 @@ public class FakePlayerManager {
                     "player %s spawn at %.3f %.3f %.3f facing %.2f %.2f in %s in %s",
                     name, record.x, record.y, record.z, record.yaw, record.pitch,
                     safeDimension(record.dimension), safeGameMode(record.gameMode));
+        } else if (requester == null) {
+            return "gui.bots.notice.not_found";
         } else {
             // Brand-new bot: spawn where the requesting player stands.
             FakePlayerRecord spot = new FakePlayerRecord(name);
@@ -673,7 +691,7 @@ public class FakePlayerManager {
                 known.groupId = groupId;
                 recordsChanged = true;
             }
-            scheduleDelayed(queued * 250L, () -> spawn(requester, botName));
+            enqueueSpawn(requester, botName);
             queued++;
         }
         if (recordsChanged || batch) {
@@ -750,6 +768,206 @@ public class FakePlayerManager {
             return names;
         }
         return List.of(token);
+    }
+
+
+    // ------------------------------------------- spawn queue / auto-join
+
+    private void enqueueSpawn(ServerPlayer requester, String name) {
+        spawnQueue.addLast(new SpawnTask(requester, name));
+        if (!spawnQueueRunning) {
+            spawnQueueRunning = true;
+            processSpawnQueue();
+        }
+    }
+
+    private void processSpawnQueue() {
+        SpawnTask task = spawnQueue.pollFirst();
+        if (task == null) {
+            spawnQueueRunning = false;
+            return;
+        }
+        try {
+            // Requester may have left while queued; recorded bots can
+            // still spawn at their recorded spot without one.
+            ServerPlayer requester = task.requester() != null
+                    && server.getPlayerList().getPlayer(task.requester().getUUID()) != null
+                    ? task.requester() : null;
+            spawn(requester, task.name());
+        } catch (Exception e) {
+            CarpetGUI.LOGGER.error("[FakePlayers] Queued spawn failed for {}", task.name(), e);
+        }
+        if (spawnQueue.isEmpty()) {
+            spawnQueueRunning = false;
+        } else {
+            scheduleDelayed(250L, this::processSpawnQueue);
+        }
+    }
+
+    /** World/server just loaded: queue every auto-join marked bot. */
+    public void autoJoinOnServerStart() {
+        int queued = 0;
+        for (FakePlayerRecord record : records.values()) {
+            if (record.autoJoin && findOnline(record.name) == null) {
+                enqueueSpawn(null, record.name);
+                queued++;
+            }
+        }
+        if (queued > 0) {
+            CarpetGUI.LOGGER.info("[FakePlayers] Auto-join queued {} bot(s)", queued);
+        }
+    }
+
+    public String setAutoJoin(String name, boolean on) {
+        FakePlayerRecord record = findRecordIgnoreCase(name == null ? "" : name);
+        if (record == null) {
+            return "gui.bots.notice.not_found";
+        }
+        record.autoJoin = on;
+        save();
+        return "gui.bots.notice.auto_join_saved";
+    }
+
+    /** Stop every action of every online bot in one group ("" = single). */
+    public BatchResult stopAllGroup(String groupId) {
+        Set<String> online = scanOnlineBots();
+        String gid = groupId == null ? "" : groupId;
+        int stopped = 0;
+        for (FakePlayerRecord record : records.values()) {
+            if (gid.equals(record.groupId == null ? "" : record.groupId)
+                    && online.contains(record.name)) {
+                botCommand(record.name, CMD_STOP_ALL);
+                stopped++;
+            }
+        }
+        return stopped == 0
+                ? new BatchResult("gui.bots.notice.batch_none_online", "")
+                : new BatchResult("gui.bots.notice.group_stopped", String.valueOf(stopped));
+    }
+
+    // ------------------------------------------------------------ care
+
+    /** flag: 0 restock, 1 tool protect, 2 tool replace. */
+    public String setCare(String name, int flag, boolean on) {
+        FakePlayerRecord record = findRecordIgnoreCase(name == null ? "" : name);
+        if (record == null) {
+            return "gui.bots.notice.not_found";
+        }
+        switch (flag) {
+            case 0 -> record.careRestock = on;
+            case 1 -> record.careToolProtect = on;
+            case 2 -> record.careToolReplace = on;
+            default -> {
+                return "gui.bots.notice.unknown_action";
+            }
+        }
+        save();
+        return "gui.bots.notice.care_saved";
+    }
+
+    /**
+     * Care pass, called every server tick, work done every 10 ticks.
+     * Server-authoritative inventory moves only; bots without any care
+     * toggle on are skipped entirely.
+     */
+    public void tickCare() {
+        if (++careTickCounter < 10) {
+            return;
+        }
+        careTickCounter = 0;
+        for (ServerPlayer bot : server.getPlayerList().getPlayers()) {
+            if (!isFakePlayer(bot)) {
+                continue;
+            }
+            FakePlayerRecord record = findRecordIgnoreCase(bot.getName().getString());
+            if (record == null || record.careFlags() == 0) {
+                continue;
+            }
+            try {
+                careOneBot(bot, record);
+            } catch (Exception e) {
+                CarpetGUI.LOGGER.warn("[FakePlayers] Care pass failed for {}",
+                        bot.getName().getString(), e);
+            }
+        }
+    }
+
+    private void careOneBot(ServerPlayer bot, FakePlayerRecord record) {
+        Inventory inventory = bot.getInventory();
+        int selected = selectedSlot(inventory);
+        ItemStack hand = inventory.getItem(selected);
+        String handId = hand.isEmpty() ? "" : String.valueOf(
+                BuiltInRegistries.ITEM.getKey(hand.getItem()));
+        String previousId = lastMainHandItem.put(record.name, handId);
+
+        // Tool replace: main hand became empty while a damageable tool
+        // was there last pass (broke or vanished) -> pull same kind.
+        if (record.careToolReplace && hand.isEmpty()
+                && previousId != null && !previousId.isEmpty()) {
+            for (int i = 0; i < 36; i++) {
+                if (i == selected) {
+                    continue;
+                }
+                ItemStack candidate = inventory.getItem(i);
+                if (!candidate.isEmpty() && candidate.isDamageableItem()
+                        && previousId.equals(String.valueOf(
+                                BuiltInRegistries.ITEM.getKey(candidate.getItem())))) {
+                    inventory.setItem(selected, candidate);
+                    inventory.setItem(i, ItemStack.EMPTY);
+                    inventory.setChanged();
+                    lastMainHandItem.put(record.name, previousId);
+                    return;
+                }
+            }
+        }
+        if (hand.isEmpty()) {
+            return;
+        }
+        // Tool protect: nearly broken tool goes back into the inventory
+        // (swap with an empty slot; if none, leave it in hand).
+        if (record.careToolProtect && hand.isDamageableItem()
+                && hand.getMaxDamage() - hand.getDamageValue() < 10) {
+            for (int i = 0; i < 36; i++) {
+                if (i != selected && inventory.getItem(i).isEmpty()) {
+                    inventory.setItem(i, hand);
+                    inventory.setItem(selected, ItemStack.EMPTY);
+                    inventory.setChanged();
+                    lastMainHandItem.put(record.name, "");
+                    return;
+                }
+            }
+            return;
+        }
+        // Restock: held block stack below 8 merges same-item stacks from
+        // the rest of the inventory up to a full stack.
+        if (record.careRestock && hand.getItem() instanceof BlockItem
+                && hand.getCount() < 8) {
+            int want = Math.min(hand.getMaxStackSize(), 64) - hand.getCount();
+            for (int i = 0; i < 36 && want > 0; i++) {
+                if (i == selected) {
+                    continue;
+                }
+                ItemStack other = inventory.getItem(i);
+                if (!other.isEmpty() && sameItem(other, hand)) {
+                    int take = Math.min(want, other.getCount());
+                    other.shrink(take);
+                    hand.grow(take);
+                    want -= take;
+                    if (other.isEmpty()) {
+                        inventory.setItem(i, ItemStack.EMPTY);
+                    }
+                }
+            }
+            inventory.setChanged();
+        }
+    }
+
+    private static int selectedSlot(Inventory inventory) {
+        //? if >=1.21.2 {
+        return inventory.getSelectedSlot();
+        //?} else {
+        /*return inventory.selected;
+        *///?}
     }
 
     /** Run on the server thread after a delay; used to stagger joins/leaves. */

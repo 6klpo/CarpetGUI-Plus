@@ -58,6 +58,14 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_SET_GROUP_REMARK = 16;
     // Delete a whole batch group: name = group id.
     public static final int ACTION_DELETE_GROUP = 17;
+    // Care toggle: name = bot, slot = flag (0 restock, 1 tool protect,
+    // 2 tool replace), half = on/off.
+    public static final int ACTION_SET_CARE = 18;
+    // Auto-join toggle: name = bot, half = on/off.
+    public static final int ACTION_SET_AUTO_JOIN = 19;
+    // Stop every action of every online bot in one group: name = group id
+    // ("" = single/manual bots).
+    public static final int ACTION_STOP_ALL_GROUP = 20;
 
     public static final Type<FakePlayerActionPayload> ID = new Type<>(PacketIDs.FAKE_PLAYER_ACTION_ID);
     public static final StreamCodec<FriendlyByteBuf, FakePlayerActionPayload> CODEC
@@ -145,6 +153,14 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_SET_GROUP_REMARK = 16;
     // Delete a whole batch group: name = group id.
     public static final int ACTION_DELETE_GROUP = 17;
+    // Care toggle: name = bot, slot = flag (0 restock, 1 tool protect,
+    // 2 tool replace), half = on/off.
+    public static final int ACTION_SET_CARE = 18;
+    // Auto-join toggle: name = bot, half = on/off.
+    public static final int ACTION_SET_AUTO_JOIN = 19;
+    // Stop every action of every online bot in one group: name = group id
+    // ("" = single/manual bots).
+    public static final int ACTION_STOP_ALL_GROUP = 20;
 
     public static final PacketType<FakePlayerActionPayload> ID = PacketType.create(
             PacketIDs.FAKE_PLAYER_ACTION_ID,
@@ -229,6 +245,14 @@ public record FakePlayerActionPayload(String name, int action, int slot, boolean
     public static final int ACTION_SET_GROUP_REMARK = 16;
     // Delete a whole batch group: name = group id.
     public static final int ACTION_DELETE_GROUP = 17;
+    // Care toggle: name = bot, slot = flag (0 restock, 1 tool protect,
+    // 2 tool replace), half = on/off.
+    public static final int ACTION_SET_CARE = 18;
+    // Auto-join toggle: name = bot, half = on/off.
+    public static final int ACTION_SET_AUTO_JOIN = 19;
+    // Stop every action of every online bot in one group: name = group id
+    // ("" = single/manual bots).
+    public static final int ACTION_STOP_ALL_GROUP = 20;
 
     public static final Identifier ID = PacketIDs.FAKE_PLAYER_ACTION_ID;
 

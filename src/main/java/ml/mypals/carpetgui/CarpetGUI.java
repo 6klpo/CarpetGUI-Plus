@@ -50,6 +50,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 //? if >=1.20.5 {
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 //?}
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
@@ -176,6 +177,15 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
             getFakePlayerManager(server).onJoin(impl.player);
          } catch (Exception e) {
             LOGGER.warn("[FakePlayers] Join tracking failed", e);
+         }
+      });
+      ServerTickEvents.END_SERVER_TICK.register(server -> {
+         try {
+            if (fakePlayerManager != null && fakePlayerManagerServer == server) {
+               fakePlayerManager.tickCare();
+            }
+         } catch (Exception e) {
+            LOGGER.warn("[FakePlayers] Care tick failed", e);
          }
       });
       ServerPlayConnectionEvents.DISCONNECT.register((impl, server) -> {
@@ -605,7 +615,8 @@ public class CarpetGUI implements ModInitializer, CarpetExtension {
       }
       prefabManager = new PrefabManager(server);
       prefabManager.init();
-      getFakePlayerManager(server);
+      // Auto-join bots queue through the same staggered spawn queue.
+      getFakePlayerManager(server).autoJoinOnServerStart();
    }
 
    public void onServerClosed(MinecraftServer server) {

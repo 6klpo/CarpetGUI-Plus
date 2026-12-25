@@ -238,5 +238,14 @@
   "gui.bots.notice.remark_saved": "备注已保存",
   "gui.bots.notice.group_not_found": "小组不存在",
   "gui.bots.notice.group_deleted": "已删除 %s",
-  "gui.bots.notice.group_full": "小组已满（%s 个），先删除一个小组"
+  "gui.bots.notice.group_full": "小组已满（%s 个），先删除一个小组",
+  "gui.bots.care": "护理开关",
+  "gui.bots.care.restock": "自动补货",
+  "gui.bots.care.tool_protect": "工具防损坏",
+  "gui.bots.care.tool_replace": "自动换工具",
+  "gui.bots.auto_join": "进存档自动上线",
+  "gui.bots.stop_all_group": "停止全部动作",
+  "gui.bots.notice.care_saved": "护理开关已保存",
+  "gui.bots.notice.auto_join_saved": "自动上线设置已保存",
+  "gui.bots.notice.group_stopped": "已停止 %s 个假人的全部动作"
 }

@@ -20,11 +20,17 @@
     ],
     "client": [
       "ml.mypals.carpetgui.CarpetGUIClient"
+    ],
+    "modmenu": [
+      "ml.mypals.carpetgui.compat.ModMenuCompat"
     ]
   },
   "mixins": [
     "carpetgui.mixins.json"
   ],
+  "suggests": {
+    "modmenu": "*"
+  },
   "depends": {
     "fabricloader": "*",
     "minecraft": "${minecraft}",

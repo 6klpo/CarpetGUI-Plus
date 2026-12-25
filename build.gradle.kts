@@ -40,6 +40,7 @@ repositories {
     strictMaven("https://maven.wispforest.io/releases", "Wispforest", "io.wispforest", "io.wispforest.endec" )
     strictMaven("https://jitpack.io", "Jitpack", "io.jitpack", "com.github.kdl-org", "com.github.glisco03")
     strictMaven("https://masa.dy.fi/maven", "Carpet", "carpet")
+    strictMaven("https://maven.terraformersmc.com/releases", "TerraformersMC", "com.terraformersmc")
 }
 
 dependencies {
@@ -48,6 +49,12 @@ dependencies {
     mappings(loom.officialMojangMappings())
     modImplementation("net.fabricmc:fabric-loader:${property("deps.fabric_loader")}")
     modImplementation("net.fabricmc.fabric-api:fabric-api:${property("deps.fabric_api")}")
+
+    // Mod Menu is optional at runtime: compile-only so its API is
+    // available for the entrypoint class, never bundled or required.
+    if (project.hasProperty("deps.modmenu_version")) {
+        modCompileOnly("com.terraformersmc:modmenu:${property("deps.modmenu_version")}")
+    }
 
     if (project.hasProperty("deps.carpet_dependency")) {
         modImplementation(property("deps.carpet_dependency") as String)
