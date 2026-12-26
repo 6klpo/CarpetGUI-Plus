@@ -1,0 +1,62 @@
+name: Release
+
+# 只在推送 v* 标签时发版（例如 v0.1.25、v0.1.25-beta.12），普通 push 不触发。
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.8.2"
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build all registered versions
+        run: gradle :1.20.1:build :1.21.1:build :1.21.10:build --stacktrace
+
+      - name: Create GitHub Release with jars
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          jars=()
+          for f in versions/*/build/libs/*.jar; do
+            case "$f" in
+              *-sources.jar|*-dev.jar) ;;
+              *) jars+=("$f") ;;
+            esac
+          done
+          if [ "${#jars[@]}" -eq 0 ]; then
+            echo "没有找到可发布的 jar" >&2
+            exit 1
+          fi
+          printf '将发布：%s\n' "${jars[@]}"
+          args=(--title "CarpetGUI Plus ${GITHUB_REF_NAME}" --generate-notes)
+          case "${GITHUB_REF_NAME}" in
+            *beta*|*alpha*|*rc*) args+=(--prerelease) ;;
+          esac
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "${jars[@]}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "${jars[@]}" "${args[@]}"
+          fi
