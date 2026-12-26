@@ -1,0 +1,85 @@
+name: Bug 报告
+description: 报告 CarpetGUI Plus 的问题或崩溃
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量把下面几项填全，信息越完整，越容易定位问题。
+        注意：客户端和服务端请使用相同版本的 CarpetGUI Plus，混用不同 beta 版本可能导致异常。
+  - type: input
+    id: mod-version
+    attributes:
+      label: CarpetGUI Plus 版本
+      description: 例如 0.1.25-beta.11
+      placeholder: 0.1.25-beta.11
+    validations:
+      required: true
+  - type: input
+    id: minecraft-version
+    attributes:
+      label: Minecraft 版本
+      description: 例如 1.21.10
+      placeholder: 1.21.10
+    validations:
+      required: true
+  - type: input
+    id: fabric-version
+    attributes:
+      label: Fabric Loader / Fabric API 版本
+      description: 两个都写一下，例如 Loader 0.18.4 / API 0.141.0
+      placeholder: Loader x.x.x / API x.x.x
+    validations:
+      required: true
+  - type: input
+    id: carpet-version
+    attributes:
+      label: Carpet 版本
+      description: Fabric Carpet 的版本号，例如 1.21.10-1.4.196
+      placeholder: x.x.x
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: 单机还是服务器
+      options:
+        - 单机（整合包/原版启动器）
+        - 服务器（专用服务端）
+        - 局域网联机
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 发生了什么？你原本期望发生什么？
+      placeholder: 例如：打开假人页面后点“上线”，界面直接崩溃退回主菜单。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 一步一步写清怎么操作能再次触发这个问题。
+      placeholder: |
+        1. 进入存档
+        2. 按 F9 打开界面
+        3. 点击……
+        4. 出现……
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 崩溃报告
+      description: 把 latest.log 或 crash-reports 里的相关内容贴在这里（太长可以贴链接）。没有日志请写“无”。
+      placeholder: 粘贴日志内容或链接
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他补充（可选）
+      description: 截图、其他模组列表、是否装了 Mod Menu 等。
